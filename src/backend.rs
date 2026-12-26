@@ -3,6 +3,7 @@
 use crate::quadlet::Unit;
 use std::path::PathBuf;
 use std::process::Command;
+use std::time::Instant;
 use std::{env, fs};
 
 const GENERATOR: &str = "/usr/lib/systemd/user-generators/podman-user-generator";
@@ -23,6 +24,50 @@ pub struct Item {
     pub state: String,
     pub status: String,
     pub ports: String,
+    /// Nom du conteneur chez Podman, vide s'il n'existe pas.
+    pub container: String,
+    /// Temps CPU cumulé en nanosecondes, et instant de la mesure.
+    pub cpu_time: Option<(Instant, u64)>,
+    /// Part d'un cœur en %, calculée entre deux mesures.
+    pub cpu: Option<f64>,
+    /// Dernières valeurs de cpu, 1 = un cœur entier.
+    pub cpu_history: Vec<f64>,
+    pub mem: String,
+    pub pids: String,
+}
+
+impl Item {
+    fn new(name: String, kind: Kind) -> Self {
+        Item {
+            name,
+            kind,
+            service: String::new(),
+            image: String::new(),
+            state: String::new(),
+            status: String::new(),
+            ports: String::new(),
+            container: String::new(),
+            cpu_time: None,
+            cpu: None,
+            cpu_history: Vec::new(),
+            mem: String::new(),
+            pids: String::new(),
+        }
+    }
+
+    /// Mémoire en octets, pour le tri (Podman affiche « 2.765MB »).
+    pub fn mem_bytes(&self) -> f64 {
+        let split = self.mem.find(|c: char| c.is_ascii_alphabetic()).unwrap_or(self.mem.len());
+        let (number, unit) = self.mem.split_at(split);
+        let scale = match unit {
+            "kB" => 1e3,
+            "MB" => 1e6,
+            "GB" => 1e9,
+            "TB" => 1e12,
+            _ => 1.0,
+        };
+        number.parse().unwrap_or(0.0) * scale
+    }
 }
 
 pub fn run(cmd: &str, args: &[&str]) -> Result<String, String> {
@@ -62,11 +107,7 @@ pub fn list() -> Result<Vec<Item>, String> {
             items.push(Item {
                 service: format!("{}.service", last("ServiceName").unwrap_or(name.clone())),
                 image: last("Image").unwrap_or_default(),
-                name,
-                kind: Kind::Quadlet,
-                state: String::new(),
-                status: String::new(),
-                ports: String::new(),
+                ..Item::new(name, Kind::Quadlet)
             });
         }
     }
@@ -95,16 +136,30 @@ pub fn list() -> Result<Vec<Item>, String> {
         if let Some(item) = items.iter_mut().find(|i| i.kind == Kind::Quadlet && i.service == service) {
             item.status = status.into();
             item.ports = ports.into();
+            item.container = name.into();
         } else {
             items.push(Item {
-                name: name.into(),
-                kind: Kind::Podman,
-                service: String::new(),
                 image: image.into(),
                 state: state.into(),
                 status: status.into(),
                 ports: ports.into(),
+                container: name.into(),
+                ..Item::new(name.into(), Kind::Podman)
             });
+        }
+    }
+
+    // Un conteneur peut disparaître pendant la mesure : on garde alors la liste sans mesures.
+    let format = "{{.Name}}\t{{.CPUNano}}\t{{.MemUsage}}\t{{.PIDs}}";
+    let stats = run("podman", &["stats", "--no-stream", "--format", format]).unwrap_or_default();
+    let now = Instant::now();
+    for line in stats.lines() {
+        let f: Vec<&str> = line.split('\t').collect();
+        let [name, cpu, mem, pids] = f[..] else { continue };
+        if let Some(item) = items.iter_mut().find(|i| i.container == name) {
+            item.cpu_time = cpu.parse().ok().map(|ns| (now, ns));
+            item.mem = mem.split(" / ").next().unwrap_or_default().into();
+            item.pids = pids.into();
         }
     }
     Ok(items)

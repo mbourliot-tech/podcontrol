@@ -1,20 +1,44 @@
 mod backend;
 mod form;
+mod host;
 mod quadlet;
+mod theme;
 
 use backend::{Item, Kind};
 use form::{FIELDS, Form};
+use host::Host;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Cell, Paragraph, Row, Table, TableState, Wrap};
+use ratatui::widgets::{Cell, Clear, Paragraph, Row, Table, TableState, Wrap};
 use ratatui::{DefaultTerminal, Frame};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 use std::{env, fs, io, process, thread};
+use theme::*;
 
 const REFRESH: Duration = Duration::from_secs(2);
+
+const HELP: &str = "\
+F1  h    cette aide
+F2  n    créer un conteneur (formulaire)
+F3  e    éditer avec le formulaire
+F4  t    éditer le fichier Quadlet en texte
+F5  s    lancer
+F6  x    arrêter
+F7  r    relancer (applique les modifications)
+F8  l    logs en direct
+F9  d    supprimer
+F10 q    quitter
+
+P / M / N   trier par CPU / mémoire / nom
+
+CPU% : 100 % correspond à un cœur entier.
+Type « quadlet » : géré par un fichier .container.
+Type « manuel » : lancé à la main, ni édition ni suppression ici.";
+
+type Job = Box<dyn FnOnce() -> Msg + Send>;
 
 enum Msg {
     Items(Result<Vec<Item>, String>),
@@ -22,8 +46,16 @@ enum Msg {
     Done(Result<String, String>),
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Sort {
+    Name,
+    Cpu,
+    Mem,
+}
+
 enum Mode {
     List,
+    Help,
     /// up : lignes remontées depuis la fin ; 0 = suivi en direct.
     Logs { item: Item, text: String, up: usize, left: u16 },
     Form(Form),
@@ -36,12 +68,17 @@ struct App {
     mode: Mode,
     items: Vec<Item>,
     table: TableState,
+    sort: Sort,
+    host: Host,
     status: Result<String, String>,
-    title: String,
+    account: String,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
+    /// Actions exécutées une par une : un lancement attend la fin de l'arrêt précédent.
+    jobs: Sender<Job>,
     refreshing: bool,
     last_refresh: Instant,
+    last_host: Instant,
 }
 
 fn main() -> io::Result<()> {
@@ -62,23 +99,35 @@ fn main() -> io::Result<()> {
 impl App {
     fn new() -> Self {
         let (tx, rx) = channel();
+        let (jobs, queue) = channel::<Job>();
+        let done = tx.clone();
+        thread::spawn(move || queue.iter().try_for_each(|job| done.send(job())));
         let host = fs::read_to_string("/etc/hostname").unwrap_or_default();
         App {
             mode: Mode::List,
             items: Vec::new(),
             table: TableState::default(),
+            sort: Sort::Name,
+            host: Host::default(),
             status: Ok("Chargement…".into()),
-            title: format!(" podcontrol — {}@{} ", env::var("USER").unwrap_or_default(), host.trim()),
+            account: format!("{}@{}", env::var("USER").unwrap_or_default(), host.trim()),
             tx,
             rx,
+            jobs,
             refreshing: false,
             last_refresh: Instant::now(),
+            last_host: Instant::now(),
         }
     }
 
     fn run(&mut self, terminal: &mut DefaultTerminal) -> io::Result<()> {
+        self.host.refresh();
         self.refresh();
         loop {
+            if self.last_host.elapsed() >= Duration::from_secs(1) {
+                self.last_host = Instant::now();
+                self.host.refresh();
+            }
             while let Ok(msg) = self.rx.try_recv() {
                 self.receive(msg);
             }
@@ -120,13 +169,17 @@ impl App {
             Msg::Items(result) => {
                 self.refreshing = false;
                 match result {
-                    Ok(items) => {
-                        let index = self.selected().and_then(|s| {
-                            items.iter().position(|i| i.name == s.name && i.kind == s.kind)
-                        });
-                        let fallback = self.table.selected().unwrap_or(0).min(items.len().saturating_sub(1));
-                        self.table.select((!items.is_empty()).then_some(index.unwrap_or(fallback)));
-                        self.items = items;
+                    Ok(mut items) => {
+                        for item in &mut items {
+                            let old = self.items.iter().find(|i| i.name == item.name && i.kind == item.kind);
+                            item.cpu_history = old.map(|i| i.cpu_history.clone()).unwrap_or_default();
+                            if let (Some((now, ns)), Some((then, old_ns))) = (item.cpu_time, old.and_then(|i| i.cpu_time)) {
+                                // Le compteur repart de zéro quand le conteneur est recréé.
+                                item.cpu = ns.checked_sub(old_ns).map(|d| d as f64 / (now - then).as_nanos() as f64 * 100.0);
+                            }
+                            host::push(&mut item.cpu_history, item.cpu.unwrap_or(0.0) / 100.0);
+                        }
+                        self.set_items(items);
                         if self.status.as_ref().is_ok_and(|s| s == "Chargement…") {
                             self.status = Ok(String::new());
                         }
@@ -150,6 +203,19 @@ impl App {
         }
     }
 
+    /// Remplace et trie la liste en gardant la sélection sur le même conteneur.
+    fn set_items(&mut self, mut items: Vec<Item>) {
+        match self.sort {
+            Sort::Name => items.sort_by(|a, b| a.name.cmp(&b.name)),
+            Sort::Cpu => items.sort_by(|a, b| b.cpu.unwrap_or(-1.0).total_cmp(&a.cpu.unwrap_or(-1.0))),
+            Sort::Mem => items.sort_by(|a, b| b.mem_bytes().total_cmp(&a.mem_bytes())),
+        }
+        let index = self.selected().and_then(|s| items.iter().position(|i| i.name == s.name && i.kind == s.kind));
+        let fallback = self.table.selected().unwrap_or(0).min(items.len().saturating_sub(1));
+        self.table.select((!items.is_empty()).then_some(index.unwrap_or(fallback)));
+        self.items = items;
+    }
+
     fn selected(&self) -> Option<&Item> {
         self.items.get(self.table.selected()?)
     }
@@ -162,8 +228,9 @@ impl App {
         }
         match &mut self.mode {
             Mode::List => return self.key_list(key.code, terminal),
+            Mode::Help => self.mode = Mode::List,
             Mode::Logs { text, up, left, .. } => match key.code {
-                KeyCode::Esc | KeyCode::Char('q') => {
+                KeyCode::Esc | KeyCode::F(10) | KeyCode::Char('q') => {
                     self.mode = Mode::List;
                     self.refresh();
                 }
@@ -178,9 +245,9 @@ impl App {
             },
             Mode::Form(form) => match key.code {
                 KeyCode::Esc => self.mode = Mode::List,
-                KeyCode::Char('s') if ctrl => match form.save() {
+                KeyCode::F(2) | KeyCode::Char('s') if ctrl || key.code == KeyCode::F(2) => match form.save() {
                     Ok(name) => {
-                        let hint = if form.name.is_some() { "r pour appliquer" } else { "s pour démarrer" };
+                        let hint = if form.name.is_some() { "F7 pour appliquer" } else { "F5 pour lancer" };
                         self.saved(&name, hint);
                     }
                     Err(e) => form.error = Some(e),
@@ -192,9 +259,9 @@ impl App {
                 if key.code == KeyCode::Char('o') {
                     let item = item.clone();
                     self.status = Ok(format!("Suppression de {}…", item.name));
-                    self.spawn(move || {
+                    let _ = self.jobs.send(Box::new(move || {
                         Msg::Done(backend::delete(&item).map(|_| format!("{} supprimé", item.name)))
-                    });
+                    }));
                 }
                 self.mode = Mode::List;
             }
@@ -211,7 +278,21 @@ impl App {
     }
 
     fn key_list(&mut self, code: KeyCode, terminal: &mut DefaultTerminal) -> bool {
+        let code = match code {
+            KeyCode::F(n @ 1..=10) => KeyCode::Char(['h', 'n', 'e', 't', 's', 'x', 'r', 'l', 'd', 'q'][n as usize - 1]),
+            code => code,
+        };
         match code {
+            KeyCode::Char('h') => self.mode = Mode::Help,
+            KeyCode::Char(c @ ('N' | 'P' | 'M')) => {
+                self.sort = match c {
+                    'P' => Sort::Cpu,
+                    'M' => Sort::Mem,
+                    _ => Sort::Name,
+                };
+                let items = self.items.clone();
+                self.set_items(items);
+            }
             KeyCode::Char('q') => return false,
             KeyCode::Up => self.table.select_previous(),
             KeyCode::Down => {
@@ -230,9 +311,9 @@ impl App {
 
     fn key_item(&mut self, code: KeyCode, item: Item, terminal: &mut DefaultTerminal) {
         match code {
-            KeyCode::Char('s') => self.action(item, "start", "Démarrage"),
+            KeyCode::Char('s') => self.action(item, "start", "Lancement"),
             KeyCode::Char('x') => self.action(item, "stop", "Arrêt"),
-            KeyCode::Char('r') => self.action(item, "restart", "Redémarrage"),
+            KeyCode::Char('r') => self.action(item, "restart", "Relance"),
             KeyCode::Char('l') | KeyCode::Enter => {
                 self.mode = Mode::Logs { item, text: "Chargement…".into(), up: 0, left: 0 };
                 self.refresh();
@@ -252,9 +333,9 @@ impl App {
 
     fn action(&mut self, item: Item, verb: &'static str, label: &'static str) {
         self.status = Ok(format!("{label} de {}…", item.name));
-        self.spawn(move || {
+        let _ = self.jobs.send(Box::new(move || {
             Msg::Done(backend::action(&item, verb).map(|_| format!("{label} de {} demandé", item.name)))
-        });
+        }));
     }
 
     fn saved(&mut self, name: &str, hint: &str) {
@@ -285,7 +366,7 @@ impl App {
                     self.status = Ok("Aucune modification".into());
                 } else {
                     match backend::save(&name, &new) {
-                        Ok(()) => self.saved(&name, "r pour appliquer"),
+                        Ok(()) => self.saved(&name, "F7 pour appliquer"),
                         Err(error) => self.mode = Mode::Invalid { name, text: new, error },
                     }
                 }
@@ -295,105 +376,263 @@ impl App {
     }
 
     fn draw(&mut self, frame: &mut Frame) {
-        let [body, status, help] =
-            Layout::vertical([Constraint::Min(3), Constraint::Length(1), Constraint::Length(1)]).areas(frame.area());
-        let keys = match &self.mode {
-            Mode::List => "n nouveau  e éditer  t texte  s démarrer  x arrêter  r redémarrer  l logs  d supprimer  q quitter",
-            Mode::Logs { .. } => "↑↓ PgUp PgDn défiler  ←→ décaler  Fin suivre  Échap retour",
-            Mode::Form(_) => "↑↓ Tab champ  Entrée ajouter une ligne (•)  Ctrl+S enregistrer  Échap annuler",
-            Mode::ConfirmDelete(_) => "o supprimer  toute autre touche : annuler",
-            Mode::Invalid { .. } => "e corriger le texte  Échap abandonner les modifications",
+        let area = frame.area();
+        frame.buffer_mut().set_style(area, Style::new().fg(FG).bg(BG));
+        let [body, keys] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(area);
+        let labels: &[(&str, &str)] = match &self.mode {
+            Mode::List => &[
+                ("F1", "Aide"),
+                ("F2", "Créer"),
+                ("F3", "Éditer"),
+                ("F4", "Texte"),
+                ("F5", "Lancer"),
+                ("F6", "Arrêter"),
+                ("F7", "Relancer"),
+                ("F8", "Logs"),
+                ("F9", "Suppr."),
+                ("F10", "Quitter"),
+            ],
+            Mode::Help => &[("Échap", " Retour")],
+            Mode::Logs { .. } => &[("↑↓", " Défiler"), ("←→", " Décaler"), ("Fin", " Suivre"), ("Échap", " Retour")],
+            Mode::Form(_) => &[("F2", " Enregistrer"), ("↑↓", " Champ"), ("Entrée", " Ajouter une ligne (•)"), ("Échap", " Annuler")],
+            Mode::ConfirmDelete(_) => &[("o", " Supprimer"), ("Échap", " Annuler")],
+            Mode::Invalid { .. } => &[("e", " Corriger"), ("Échap", " Abandonner")],
         };
-        frame.render_widget(Line::from(keys).dark_gray(), help);
-        let block = |title: String| Block::bordered().title(title.bold());
+        let gap = if area.width >= 92 { "  " } else { "" };
+        let spans = labels.iter().flat_map(|(key, label)| [key.fg(KEY).bold(), Span::from(*label), Span::from(gap)]);
+        frame.render_widget(Line::from_iter(spans), keys);
 
+        // Les fenêtres d'aide et de confirmation s'affichent par-dessus la liste.
+        if matches!(self.mode, Mode::List | Mode::Help | Mode::ConfirmDelete(_)) {
+            self.draw_dashboard(frame, body);
+        }
         match &self.mode {
-            Mode::List => {
-                self.draw_list(frame, body);
-                let line = match &self.status {
-                    Ok(s) => Line::from(s.as_str()).cyan(),
-                    Err(e) => Line::from(e.replace('\n', " | ")).red(),
-                };
-                frame.render_widget(line, status);
-            }
-            Mode::Logs { item, text, up, left } => {
-                let height = body.height.saturating_sub(2) as usize;
-                let lines: Vec<&str> = text.lines().collect();
-                let start = lines.len().saturating_sub(height).saturating_sub(*up);
-                let visible: Vec<Line> = lines.iter().skip(start).take(height).map(|l| Line::from(*l)).collect();
-                let follow = if *up == 0 { " (en direct)" } else { "" };
-                let view = Paragraph::new(visible).scroll((0, *left));
-                frame.render_widget(view.block(block(format!(" Logs de {}{follow} ", item.name))), body);
-            }
-            Mode::Form(form) => {
-                let title = form.name.as_ref().map_or(" Nouveau conteneur ".into(), |n| format!(" {n}.container "));
-                draw_form(frame, body, block(title), form);
+            Mode::List => {}
+            Mode::Help => {
+                let block = frame_box(concat!("podcontrol ", env!("CARGO_PKG_VERSION")), INFO);
+                let area = body.centered(Constraint::Max(66), Constraint::Max(HELP.lines().count() as u16 + 2));
+                frame.render_widget(Clear, area);
+                frame.render_widget(Paragraph::new(HELP).style(Style::new().fg(FG).bg(BG)).block(block), area);
             }
             Mode::ConfirmDelete(item) => {
                 let text = format!(
                     "Arrêter {0} et supprimer définitivement {0}.container ?\n\nLes volumes et l'image sont conservés.",
                     item.name
                 );
-                frame.render_widget(Paragraph::new(text).wrap(Wrap { trim: false }).block(block(" Supprimer ".into())), body);
+                let area = body.centered(Constraint::Max(66), Constraint::Max(7));
+                frame.render_widget(Clear, area);
+                let text = Paragraph::new(text).wrap(Wrap { trim: false }).style(Style::new().fg(FG).bg(BG));
+                frame.render_widget(text.block(frame_box("supprimer", BAD)), area);
+            }
+            Mode::Logs { item, text, up, left } => {
+                let title = format!("logs de {}{}", item.name, if *up == 0 { " (en direct)" } else { "" });
+                let block = frame_box(&title, DETAIL_BOX);
+                let height = block.inner(body).height as usize;
+                let lines: Vec<&str> = text.lines().collect();
+                let start = lines.len().saturating_sub(height).saturating_sub(*up);
+                let visible: Vec<Line> = lines.iter().skip(start).take(height).map(|l| Line::from(*l)).collect();
+                frame.render_widget(Paragraph::new(visible).scroll((0, *left)).block(block), body);
+            }
+            Mode::Form(form) => {
+                let title = form.name.as_ref().map_or("nouveau conteneur".into(), |n| format!("{n}.container"));
+                let block = frame_box(&title, CPU_BOX);
+                let inner = block.inner(body);
+                frame.render_widget(block, body);
+                draw_form(frame, inner, form);
             }
             Mode::Invalid { name, error, .. } => {
                 let text = format!("Quadlet refuse ce fichier, rien n'a été enregistré :\n\n{error}");
-                let title = format!(" {name}.container invalide ");
-                frame.render_widget(Paragraph::new(text).red().wrap(Wrap { trim: false }).block(block(title)), body);
+                let block = frame_box(&format!("{name}.container invalide"), BAD);
+                frame.render_widget(Paragraph::new(text).wrap(Wrap { trim: false }).block(block), body);
             }
         }
     }
 
+    fn draw_dashboard(&mut self, frame: &mut Frame, area: Rect) {
+        let cpu_height = (area.height * 3 / 10).clamp(8, 14);
+        let [cpu, rest] = Layout::vertical([Constraint::Length(cpu_height), Constraint::Min(4)]).areas(area);
+        self.draw_cpu(frame, cpu);
+        // Terminal étroit : la liste prend toute la largeur.
+        if area.width < 100 {
+            return self.draw_list(frame, rest);
+        }
+        let [side, list] = Layout::horizontal([Constraint::Length(38), Constraint::Min(40)]).areas(rest);
+        let [mem, detail] = Layout::vertical([Constraint::Fill(2), Constraint::Min(9)]).areas(side);
+        self.draw_mem(frame, mem);
+        self.draw_detail(frame, detail);
+        self.draw_list(frame, list);
+    }
+
+    fn draw_cpu(&self, frame: &mut Frame, area: Rect) {
+        let host = &self.host;
+        let account = tab(vec![self.account.clone().fg(TITLE).bold(), " rootless".fg(OK)], CPU_BOX);
+        let uptime = tab(vec!["up ".fg(DIM), host.uptime.clone().into()], CPU_BOX);
+        let block = frame_box("cpu", CPU_BOX).title(account.centered()).title(uptime.right_aligned());
+        let inner = block.inner(area);
+        frame.render_widget(block, area);
+        let side_width = (inner.width / 2).min(42);
+        let [left, side] = Layout::horizontal([Constraint::Min(10), Constraint::Length(side_width)]).areas(inner);
+        frame.render_widget(Paragraph::new(graph(&host.cpu_history, left.width as usize, left.height as usize, &CPU)), left);
+
+        let total = format!("{:.0}%", host.cpu() * 100.0).fg(color(&CPU, host.cpu())).bold();
+        let block = frame_box("total ", OFF).title(total);
+        let inner = block.inner(side);
+        frame.render_widget(block, side);
+        let gauge = |label: String, ratio: f64| {
+            let mut spans = vec![format!("{label:<4}").fg(TITLE).bold()];
+            spans.extend(meter(ratio, (inner.width as usize).saturating_sub(9), &CPU));
+            spans.push(format!("{:>4.0}%", ratio * 100.0).fg(color(&CPU, ratio)));
+            Line::from(spans)
+        };
+        // Trop de cœurs pour la hauteur : une seule jauge moyenne.
+        let mut lines: Vec<Line> = if host.cores.len() < inner.height as usize {
+            host.cores.iter().enumerate().map(|(i, r)| gauge(format!("C{i}"), *r)).collect()
+        } else {
+            vec![gauge("Moy".into(), host.cpu())]
+        };
+        lines.push(Line::from(vec!["Charge ".fg(DIM), host.load.as_str().into()]));
+        frame.render_widget(Paragraph::new(lines), inner);
+    }
+
+    fn draw_mem(&self, frame: &mut Frame, area: Rect) {
+        let block = frame_box("mémoire", MEM_BOX);
+        let inner = block.inner(area);
+        frame.render_widget(block, area);
+        let width = inner.width as usize;
+        let mut lines = Vec::new();
+        for (label, (used, total)) in [("Utilisée", self.host.mem), ("Swap", self.host.swap)] {
+            let ratio = used as f64 / total.max(1) as f64;
+            let amount = format!("{} / {}", human(used), human(total));
+            lines.push(Line::from(vec![format!("{label:<10}").fg(TITLE).bold(), format!("{amount:>0$}", width - 10).into()]));
+            let mut spans = meter(ratio, width - 5, &MEM);
+            spans.push(format!("{:>4.0}%", ratio * 100.0).fg(color(&MEM, ratio)));
+            lines.push(Line::from(spans));
+        }
+        let left = (inner.height as usize).saturating_sub(lines.len());
+        if left > 0 {
+            lines.extend(graph(&self.host.mem_history, width, left, &MEM));
+        }
+        frame.render_widget(Paragraph::new(lines), inner);
+    }
+
+    fn draw_detail(&self, frame: &mut Frame, area: Rect) {
+        let Some(item) = self.selected() else {
+            return frame.render_widget(frame_box("détail", DETAIL_BOX), area);
+        };
+        let block = frame_box(&item.name, DETAIL_BOX);
+        let inner = block.inner(area);
+        frame.render_widget(block, area);
+        let (state, state_color) = state_label(&item.state);
+        let row = |label: &str, value: Span<'static>| Line::from(vec![format!("{label:<8}").fg(DIM), value]);
+        let mut lines = vec![
+            row("État", state.to_string().fg(state_color).bold()),
+            row("Depuis", item.status.clone().into()),
+            row("Image", short_image(&item.image).to_string().fg(INFO)),
+            row("Ports", item.ports.replace("0.0.0.0:", "").into()),
+            row("Cpu", item.cpu.map_or("-".fg(DIM), |c| format!("{c:.1}%").fg(color(&CPU, c / 100.0)).bold())),
+        ];
+        let left = (inner.height as usize).saturating_sub(lines.len());
+        if left > 0 {
+            lines.extend(graph(&item.cpu_history, inner.width as usize, left, &CPU));
+        }
+        frame.render_widget(Paragraph::new(lines), inner);
+    }
+
     fn draw_list(&mut self, frame: &mut Frame, area: Rect) {
+        let count = |color| self.items.iter().filter(|i| state_label(&i.state).1 == color).count();
+        let (active, failed) = (count(OK), count(BAD));
+        let summary = vec![
+            format!("{active} actifs").fg(OK),
+            format!(" {failed} en échec").fg(if failed > 0 { BAD } else { DIM }),
+        ];
+        let status = match &self.status {
+            Ok(s) => s.clone().fg(INFO),
+            Err(e) => e.replace('\n', " | ").fg(BAD),
+        };
+        let block = frame_box(&format!("conteneurs {}", self.items.len()), LIST_BOX)
+            .title(tab(summary, LIST_BOX).right_aligned())
+            .title_bottom(status);
+
+        let right_cell = |text: String| Cell::from(Line::from(text).alignment(Alignment::Right));
+        let dash = |s: &str| if s.is_empty() { "-".to_string() } else { s.to_string() };
         let rows = self.items.iter().map(|i| {
-            let (label, color) = state_label(&i.state);
-            let kind = if i.kind == Kind::Quadlet { "quadlet" } else { "manuel" };
-            Row::new([
-                Cell::from(i.name.as_str()),
-                Cell::from(label).style(Style::new().fg(color)),
-                Cell::from(kind),
-                Cell::from(i.status.as_str()),
-                Cell::from(i.ports.as_str()),
-                Cell::from(i.image.as_str()),
+            let (label, state_color) = state_label(&i.state);
+            let cpu = i.cpu.map_or("-".into(), |c| format!("{c:.1}"));
+            let cpu_color = i.cpu.map_or(DIM, |c| color(&CPU, c / 100.0));
+            let (kind, kind_color) = if i.kind == Kind::Quadlet { ("quadlet", INFO) } else { ("manuel", DIM) };
+            Row::new(vec![
+                Cell::from(i.name.as_str().fg(TITLE).bold()),
+                Cell::from(label.fg(state_color)),
+                Cell::from(kind.fg(kind_color)),
+                Cell::from(graph(&i.cpu_history, 5, 1, &CPU).remove(0)),
+                right_cell(cpu).style(Style::new().fg(cpu_color)),
+                right_cell(dash(&i.mem)),
+                right_cell(dash(&i.pids)),
+                Cell::from(i.ports.replace("0.0.0.0:", "")),
             ])
         });
+        let sorted = |title: &str, sort: Sort, right: bool| {
+            let active = self.sort == sort;
+            let text = if active { format!("{title}▼") } else { title.to_string() };
+            let cell = if right { right_cell(text) } else { Cell::from(text) };
+            if active { cell.style(Style::new().fg(KEY)) } else { cell }
+        };
+        let header = Row::new(vec![
+            sorted("NOM", Sort::Name, false),
+            Cell::from("ÉTAT"),
+            Cell::from("TYPE"),
+            Cell::from(""),
+            sorted("CPU%", Sort::Cpu, true),
+            sorted("MÉM", Sort::Mem, true),
+            right_cell("PIDS".into()),
+            Cell::from("PORTS"),
+        ]);
         let widths = [
-            Constraint::Fill(2),
-            Constraint::Length(16),
+            Constraint::Fill(1),
+            Constraint::Length(14),
             Constraint::Length(7),
-            Constraint::Length(16),
-            Constraint::Fill(2),
-            Constraint::Fill(3),
+            Constraint::Length(5),
+            Constraint::Length(6),
+            Constraint::Length(8),
+            Constraint::Length(4),
+            Constraint::Fill(1),
         ];
         let table = Table::new(rows, widths)
-            .header(Row::new(["Nom", "État", "Type", "Conteneur", "Ports", "Image"]).bold())
-            .row_highlight_style(Style::new().reversed())
-            .block(Block::bordered().title(self.title.as_str().bold()));
+            .header(header.style(Style::new().fg(TITLE).bold()))
+            .row_highlight_style(SELECTED)
+            .block(block);
         frame.render_stateful_widget(table, area, &mut self.table);
     }
 }
 
+/// « docker.io/library/nginx:alpine » devient « nginx:alpine ».
+fn short_image(image: &str) -> &str {
+    image.trim_start_matches("docker.io/library/")
+}
+
+fn human(kib: u64) -> String {
+    if kib >= 1 << 20 { format!("{:.2}G", kib as f64 / (1 << 20) as f64) } else { format!("{}M", kib >> 10) }
+}
+
 fn state_label(state: &str) -> (&str, Color) {
     match state {
-        "active" | "running" => ("actif", Color::Green),
-        "activating" | "reloading" => ("démarrage…", Color::Yellow),
-        "deactivating" | "stopping" => ("arrêt…", Color::Yellow),
-        "auto-restart" => ("échec, relance", Color::Red),
-        "failed" => ("en échec", Color::Red),
-        "inactive" | "exited" | "created" | "stopped" => ("arrêté", Color::DarkGray),
-        "not-found" => ("fichier invalide", Color::Red),
-        other => (other, Color::Yellow),
+        "active" | "running" => ("actif", OK),
+        "activating" | "reloading" => ("démarrage…", WARN),
+        "deactivating" | "stopping" => ("arrêt…", WARN),
+        "auto-restart" => ("échec, relance", BAD),
+        "failed" => ("en échec", BAD),
+        "inactive" | "exited" | "created" | "stopped" => ("arrêté", DIM),
+        "not-found" => ("invalide", BAD),
+        other => (other, WARN),
     }
 }
 
-fn draw_form(frame: &mut Frame, area: Rect, block: Block, form: &Form) {
+fn draw_form(frame: &mut Frame, area: Rect, form: &Form) {
     const LABEL: u16 = 24;
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
     let error_height = if form.error.is_some() { 4 } else { 0 };
-    let [fields, error] = Layout::vertical([Constraint::Min(1), Constraint::Length(error_height)]).areas(inner);
+    let [fields, error] = Layout::vertical([Constraint::Min(1), Constraint::Length(error_height)]).areas(area);
     if let Some(e) = &form.error {
-        frame.render_widget(Paragraph::new(e.as_str()).red().wrap(Wrap { trim: false }), error);
+        frame.render_widget(Paragraph::new(e.as_str()).fg(BAD).wrap(Wrap { trim: false }), error);
     }
 
     let top = (form.selected + 1).saturating_sub(fields.height as usize);
@@ -411,9 +650,9 @@ fn draw_form(frame: &mut Frame, area: Rect, block: Block, form: &Form) {
             let bullet = if field.list { "•" } else { " " };
             let label = Span::from(format!("{label:<21}{bullet}  "));
             if i == form.selected {
-                Line::from(vec![label.cyan().bold(), Span::from(row.text.chars().skip(skip).collect::<String>())])
+                Line::from(vec![label.fg(INFO).bold(), Span::from(row.text.chars().skip(skip).collect::<String>())])
             } else {
-                Line::from(vec![label.dark_gray(), Span::from(row.text.as_str())])
+                Line::from(vec![label.fg(DIM), Span::from(row.text.as_str())])
             }
         })
         .collect();
