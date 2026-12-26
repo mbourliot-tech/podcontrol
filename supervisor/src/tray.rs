@@ -29,7 +29,9 @@ const NOTIFY: usize = 2;
 const AUTOSTART: usize = 3;
 const QUIT: usize = 4;
 /// Les événements proches forment une seule notification : une coupure du réseau touche tout le parc.
+/// Elle part après 3 s de calme, et au plus tard 15 s après le premier événement.
 const GROUP: Duration = Duration::from_secs(3);
+const LONGEST: Duration = Duration::from_secs(15);
 
 struct Tray {
     app: Arc<App>,
@@ -120,7 +122,7 @@ async fn watch(app: Arc<App>) {
     let mut news = app.fleet.news.subscribe();
     loop {
         let mut events = Vec::new();
-        let mut end = None;
+        let (mut end, mut last) = (None, None);
         loop {
             let message = match end {
                 None => news.recv().await,
@@ -135,6 +137,8 @@ async fn watch(app: Arc<App>) {
                         && let Some(event) = m.remove("event")
                     {
                         events.push(event);
+                        let now = Instant::now();
+                        end = Some((now + GROUP).min(*last.get_or_insert(now + LONGEST)));
                     }
                 }
                 Err(RecvError::Lagged(_)) => {}
@@ -142,7 +146,7 @@ async fn watch(app: Arc<App>) {
             }
             end = end.or(Some(Instant::now() + GROUP));
         }
-        let lines: Vec<(String, String)> = events.iter().filter_map(describe).collect();
+        let lines: Vec<Line> = events.iter().filter_map(describe).collect();
         let window = WINDOW.load(Ordering::Relaxed) as HWND;
         if window.is_null() {
             continue;
@@ -150,35 +154,63 @@ async fn watch(app: Arc<App>) {
         unsafe { PostMessageW(window, REFRESH, 0, 0) };
         if !lines.is_empty() && TRAY.get().is_some_and(|t| !t.quiet.exists()) {
             let (title, text) = summary(&lines);
-            notify(&title, &text);
+            notify(&title, &text, lines.iter().all(|l| l.good));
         }
     }
 }
 
-/// (machine, phrase) d'un événement. None s'il ne mérite pas de notification.
-fn describe(event: &Value) -> Option<(String, String)> {
+/// Ce qu'une notification dit d'un événement.
+struct Line {
+    machine: String,
+    text: String,
+    /// Pour plusieurs machines dans le même cas : « 12 machines », puis ce texte. Vide si cela n'a pas de sens.
+    many: &'static str,
+    good: bool,
+}
+
+/// None si l'événement ne mérite pas de notification.
+fn describe(event: &Value) -> Option<Line> {
     let subject = event["subject"].as_str().unwrap_or_default();
     let container = subject.split_once('/').map_or(subject, |(_, name)| name);
-    let text = match event["kind"].as_str()? {
+    let kind = event["kind"].as_str()?;
+    let text = match kind {
         "failed" => format!("{container} {}", say("en échec", "failed")),
         "recovered" => format!("{container} {}", say("rétabli", "recovered")),
         "restarted" => format!("{container} {}", say("s'est arrêté seul, relancé", "stopped by itself, restarted")),
+        // La machine répond, mais refuse : « injoignable » enverrait chercher une panne de réseau.
+        "offline" if subject == "denied" => say("la machine refuse la clé du superviseur", "the machine refuses the supervisor's key").into(),
+        "offline" if subject == "identity" => say("la machine a changé d'identité", "the machine's identity has changed").into(),
         "offline" => say("machine injoignable", "machine unreachable").into(),
         "online" => say("machine revenue", "machine back").into(),
         "disk-full" => format!("{} ({subject})", say("disque presque plein", "disk almost full")),
+        "disk-ok" => say("disque revenu à la normale", "disk back to normal").into(),
         _ => return None,
     };
-    Some((event["name"].as_str().unwrap_or_default().into(), text))
+    let many = match kind {
+        "offline" if !["denied", "identity"].contains(&subject) => say("injoignables", "unreachable"),
+        "online" => say("revenues", "back"),
+        _ => "",
+    };
+    let good = ["recovered", "online", "disk-ok"].contains(&kind);
+    Some(Line { machine: event["name"].as_str().unwrap_or_default().into(), text, many, good })
 }
 
 /// Titre et texte d'une notification.
-fn summary(lines: &[(String, String)]) -> (String, String) {
-    if let [(machine, text)] = lines {
-        return (machine.clone(), text.clone());
+fn summary(lines: &[Line]) -> (String, String) {
+    let mut all: Vec<(String, &str)> = Vec::new();
+    for line in lines {
+        let same = lines.iter().filter(|l| !l.many.is_empty() && l.many == line.many).count();
+        let entry = if same > 2 { (format!("{same} machines"), line.many) } else { (line.machine.clone(), &*line.text) };
+        if same <= 2 || !all.contains(&entry) {
+            all.push(entry);
+        }
     }
-    let mut text: Vec<String> = lines.iter().take(3).map(|(machine, text)| format!("{machine} : {text}")).collect();
-    if lines.len() > 3 {
-        text.push(format!("{} {}", say("et autres :", "and others:"), lines.len() - 3));
+    if let [(machine, text)] = &all[..] {
+        return (machine.clone(), text.to_string());
+    }
+    let mut text: Vec<String> = all.iter().take(3).map(|(machine, text)| format!("{machine} : {text}")).collect();
+    if all.len() > 3 {
+        text.push(format!("{} {}", say("et autres :", "and others:"), all.len() - 3));
     }
     (format!("{} {}", lines.len(), say("événements", "events")), text.join("\n"))
 }
@@ -191,10 +223,10 @@ fn icon_data(window: HWND) -> NOTIFYICONDATAW {
     data
 }
 
-fn notify(title: &str, text: &str) {
+fn notify(title: &str, text: &str, good: bool) {
     let mut data = icon_data(WINDOW.load(Ordering::Relaxed) as HWND);
     data.uFlags = NIF_INFO;
-    data.dwInfoFlags = NIIF_WARNING;
+    data.dwInfoFlags = if good { NIIF_INFO } else { NIIF_WARNING };
     fill(&mut data.szInfoTitle, title);
     fill(&mut data.szInfo, text);
     let shown = unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) } != 0;
@@ -353,10 +385,14 @@ mod tests {
 
     #[test]
     fn groups_events_and_never_overflows() {
-        let one = |i: usize| (format!("m{i}"), "x".to_string());
+        let line = |i: usize, many| Line { machine: format!("m{i}"), text: "x".into(), many, good: false };
+        let one = |i| line(i, "");
         assert_eq!(summary(&[one(1)]), ("m1".into(), "x".into()));
         let (title, text) = summary(&[one(1), one(2), one(3), one(4), one(5)]);
         assert!(title.starts_with("5 ") && text.lines().count() == 4 && text.ends_with(": 2"));
+        let down: Vec<Line> = (0..150).map(|i| line(i, "injoignables")).collect();
+        assert_eq!(summary(&down), ("150 machines".into(), "injoignables".into()));
+        assert_eq!(summary(&[line(1, "down"), line(2, "down")]).1, "m1 : x\nm2 : x");
 
         let mut field = [1u16; 6];
         fill(&mut field, "ab😀😀");

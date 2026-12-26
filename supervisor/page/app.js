@@ -1,6 +1,9 @@
 'use strict';
 const TEXT = {
   fr: {
+    settings: 'Réglages', network: 'Accès depuis le réseau local', netOff: 'Coupé : la page ne s\'ouvre que sur ce PC.', netOn: 'Ouvert : la page s\'ouvre aussi depuis les autres appareils de votre réseau, à cette adresse :', netWho: 'La connexion est chiffrée et les adresses d\'Internet sont refusées. Toute personne du réseau qui a votre mot de passe aura les mêmes droits que vous.', netFire: 'Windows peut demander une autorisation : acceptez pour les réseaux privés. Si la page ne s\'ouvre pas depuis un autre appareil, vérifiez dans les paramètres de Windows que votre réseau est classé « privé ».', netWarn: 'La première fois, le navigateur affiche un avertissement : c\'est normal, le certificat est fait par ce programme. Avant de continuer, vérifiez dans le navigateur que son empreinte SHA-256 est celle-ci :', netOpen: 'Ouvrir au réseau local', netClose: 'Couper l\'accès', netHere: 'Se règle seulement sur le PC du superviseur.', netFail: 'Ouverture impossible :',
+    alive: 'En marche', dead: 'Ne répond plus', aliveText: 'Le superviseur fonctionne. Dernier signe de vie :', deadText: 'Aucun signe de vie du superviseur depuis :',
+    group: 'Groupe (facultatif)', groupHint: 'production, essais, client…', allGroups: 'Toutes', noGroup: 'Sans groupe', groups: 'Groupes', manyOffline: n => n + ' machines injoignables', manyOnline: n => n + ' machines revenues',
     open: 'Ouvrir podcontrol', opened: 'podcontrol s\'ouvre dans un terminal', openText: 'Lancez cette commande dans un terminal :', edit: 'Modifier', editTitle: 'Modifier la machine', userKey: 'Votre clé SSH pour ouvrir podcontrol (facultatif)', userKeyText: 'Chemin de la clé sur ce PC, par exemple ~/.ssh/id_ed25519. Vide : votre configuration SSH, ou le mot de passe du compte.', accountText: 'Avec un autre compte, il faudra autoriser le superviseur à nouveau.',
     renew: 'Vérifier la nouvelle identité', renewTitle: 'La machine a changé d\'identité', renewText: 'C\'est normal si vous l\'avez réinstallée. Sinon, arrêtez-vous là : une autre machine répond peut-être à sa place.', renewText2: 'Si vous continuez, vous devrez vérifier sa nouvelle empreinte et autoriser le superviseur, comme pour une nouvelle machine. Les courbes sont gardées.', renewGo: 'Je l\'ai réinstallée, continuer',
     changePassword: 'Changer le mot de passe', oldPassword: 'Mot de passe actuel', newPassword: 'Nouveau mot de passe', passwordDone: 'Mot de passe changé, les autres sessions sont fermées',
@@ -18,7 +21,7 @@ const TEXT = {
     title: 'podcontrol superviseur', machines: 'Machines', containers: 'Conteneurs', events: 'Événements',
     online: 'en ligne', offline: 'injoignable', connecting: 'connexion…', pending: 'à autoriser', trouble: 'en échec', full: 'disque plein',
     state: 'État', name: 'Nom', mem: 'Mémoire', disk: 'Disque', image: 'Image', ports: 'Ports', restarts: 'Relances', load: 'Charge', address: 'Adresse', version: 'Version',
-    add: 'Ajouter une machine', filter: 'Filtrer par nom, adresse ou conteneur', logout: 'Se déconnecter', lang: 'English',
+    add: 'Ajouter une machine', filter: 'Filtrer par nom, adresse, groupe ou conteneur', logout: 'Se déconnecter', lang: 'English',
     empty: 'Ajoutez la première : il faut podcontrol installé dessus et un accès SSH à son compte.',
     none: 'Aucun conteneur sur ce compte.', nomatch: 'Aucune machine ne correspond.', noevent: 'Rien à signaler.', stale: 'Dernières valeurs reçues avant la coupure.',
     lost: 'Le superviseur ne répond plus. Nouvel essai en cours…',
@@ -40,6 +43,9 @@ const TEXT = {
     units: ['s', 'min', 'h', 'j'],
   },
   en: {
+    settings: 'Settings', network: 'Access from the local network', netOff: 'Off: the page only opens on this PC.', netOn: 'On: the page also opens from the other devices of your network, at this address:', netWho: 'The connection is encrypted and Internet addresses are refused. Anyone on the network who has your password will have the same rights as you.', netFire: 'Windows may ask for a permission: accept for private networks. If the page does not open from another device, check in the Windows settings that your network is set to "private".', netWarn: 'The first time, the browser shows a warning: this is normal, the certificate is made by this program. Before you continue, check in the browser that its SHA-256 fingerprint is this one:', netOpen: 'Open to the local network', netClose: 'Turn off access', netHere: 'Can only be changed on the supervisor\'s PC.', netFail: 'Could not open:',
+    alive: 'Running', dead: 'Not responding', aliveText: 'The supervisor is running. Last sign of life:', deadText: 'No sign of life from the supervisor since:',
+    group: 'Group (optional)', groupHint: 'production, tests, client…', allGroups: 'All', noGroup: 'No group', groups: 'Groups', manyOffline: n => n + ' machines unreachable', manyOnline: n => n + ' machines back',
     open: 'Open podcontrol', opened: 'podcontrol is opening in a terminal', openText: 'Run this command in a terminal:', edit: 'Edit', editTitle: 'Edit the machine', userKey: 'Your SSH key to open podcontrol (optional)', userKeyText: 'Path of the key on this PC, for example ~/.ssh/id_ed25519. Empty: your SSH configuration, or the password of the account.', accountText: 'With another account, the supervisor must be authorized again.',
     renew: 'Check the new identity', renewTitle: 'The machine\'s identity has changed', renewText: 'This is normal if you reinstalled it. If not, stop here: another machine may be answering instead.', renewText2: 'If you continue, you will have to check its new fingerprint and authorize the supervisor, as for a new machine. The curves are kept.', renewGo: 'I reinstalled it, continue',
     changePassword: 'Change the password', oldPassword: 'Current password', newPassword: 'New password', passwordDone: 'Password changed, other sessions are closed',
@@ -57,7 +63,7 @@ const TEXT = {
     title: 'podcontrol supervisor', machines: 'Machines', containers: 'Containers', events: 'Events',
     online: 'online', offline: 'unreachable', connecting: 'connecting…', pending: 'to authorize', trouble: 'failed', full: 'disk full',
     state: 'State', name: 'Name', mem: 'Memory', disk: 'Disk', image: 'Image', ports: 'Ports', restarts: 'Restarts', load: 'Load', address: 'Address', version: 'Version',
-    add: 'Add a machine', filter: 'Filter by name, address or container', logout: 'Log out', lang: 'Français',
+    add: 'Add a machine', filter: 'Filter by name, address, group or container', logout: 'Log out', lang: 'Français',
     empty: 'Add the first one: it needs podcontrol installed and SSH access to its account.',
     none: 'No container in this account.', nomatch: 'No machine matches.', noevent: 'Nothing to report.', stale: 'Last values received before the connection was lost.',
     lost: 'The supervisor is not answering. Trying again…',
@@ -83,7 +89,7 @@ let lang = localStorage.getItem('lang') || (navigator.language.startsWith('fr') 
 let T = TEXT[lang];
 const root = document.getElementById('root'), $ = id => document.getElementById(id);
 const machines = new Map();
-let events = [], filter = '', source = null, minPassword = 10, view = null;
+let events = [], filter = '', source = null, minPassword = 10, local = true, view = null;
 if (localStorage.getItem('theme')) document.documentElement.dataset.theme = localStorage.getItem('theme');
 
 /* Outils. Tout texte reçu passe par textContent : il n'est jamais lu comme du HTML. */
@@ -149,6 +155,7 @@ const short = id => id.replace(/^\w+\//, '');
 const full = m => m.link === 'online' && (m.info.machine?.disk ?? 0) > 90;
 const stateText = c => T.states[c.state] || String(c.state);
 const where = c => c.account + '@' + c.address + (c.port === 22 ? '' : ':' + c.port);
+const whereIn = c => (c.group ? c.group + ' · ' : '') + where(c);
 const reason = m => (T.causes[m.cause] || m.cause) + (m.detail && !['closed', 'denied'].includes(m.cause) ? ' (' + m.detail + ')' : '');
 function health(m) {
   if (m.link === 'offline') return ['bad', T.offline];
@@ -271,13 +278,15 @@ function alone(title, fields, button, submit) {
   (form.querySelector('input:not([value])') || form.querySelector('input')).focus();
 }
 const field = (label, props) => h('label', {}, label, h('input', props));
+const groupNames = () => [...new Set([...machines.values()].map(m => m.config.group).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+const groupField = value => [field(T.group, { name: 'group', value: value || '', list: 'groups', placeholder: T.groupHint, maxlength: 60, autocomplete: 'off' }), h('datalist', { id: 'groups' }, groupNames().map(g => h('option', { value: g })))];
 
 async function start() {
   source?.close(); source = null;
   document.documentElement.lang = lang; document.title = T.title;
   let s;
   try { s = await api('GET', 'session'); } catch { root.replaceChildren(h('p', { class: 'lost' }, T.lost)); return setTimeout(start, 3000); }
-  minPassword = s.min_password;
+  minPassword = s.min_password; local = s.local;
   if (s.setup) {
     const code = new URLSearchParams(location.hash.slice(1)).get('setup');
     return alone(T.setup, [h('p', {}, T.setupText),
@@ -302,9 +311,11 @@ async function reload() {
 }
 function listen() {
   source = new EventSource('/api/news');
-  source.onopen = () => { $('lost').hidden = true; reload().catch(() => {}); };
+  source.onopen = () => { sign(); $('lost').hidden = true; reload().catch(() => {}); };
   source.onerror = () => { $('lost').hidden = false; if (source.readyState === EventSource.CLOSED) setTimeout(start, 3000); };
+  source.addEventListener('alive', sign);
   source.onmessage = e => {
+    sign();
     const m = JSON.parse(e.data);
     if (m.type === 'machine') learn(m.machine);
     else if (m.type === 'removed') machines.delete(m.id);
@@ -313,6 +324,17 @@ function listen() {
     schedule();
   };
 }
+/* Témoin : il bat à chaque signe de vie du programme, qui en envoie au moins un toutes les 5 s. */
+let seen = 0;
+function sign() { seen = Date.now(); witness(true); }
+function witness(beat) {
+  const e = $('alive'); if (!e || !seen) return;
+  const ok = Date.now() - seen < 12000, at = new Date(seen).toLocaleTimeString(lang);
+  e.className = 'alive ' + (ok ? 'good' : 'bad'); e.title = (ok ? T.aliveText : T.deadText) + ' ' + at;
+  e.children[1].textContent = ok ? T.alive : T.dead; e.children[2].textContent = at;
+  if (beat && !matchMedia('(prefers-reduced-motion: reduce)').matches) e.firstChild.animate([{ boxShadow: '0 0 0 0 currentColor' }, { boxShadow: '0 0 0 9px transparent' }], 900);
+}
+setInterval(witness, 1000);
 let planned = false;
 function schedule() { if (!planned) { planned = true; setTimeout(() => { planned = false; draw(); }, 300); } }
 setInterval(() => draw(), 30000);
@@ -320,10 +342,10 @@ setInterval(() => draw(), 30000);
 /* Cadre commun, et choix entre la vue d'ensemble et la page d'une machine */
 function shell() {
   view = null;
-  root.replaceChildren(h('header', {}, brand(), h('span', { class: 'space' }),
+  root.replaceChildren(h('header', {}, brand(), h('span', { class: 'alive', id: 'alive' }, h('i'), h('b'), h('small')), h('span', { class: 'space' }),
     h('button', { class: 'main', onclick: addDialog }, icon('plus'), T.add),
     h('button', { class: 'quiet', onclick: () => { setLang(); shell(); route(); } }, T.lang), themeButton(),
-    h('button', { class: 'quiet', onclick: passwordDialog }, T.password),
+    h('button', { class: 'quiet', onclick: settingsDialog }, T.settings),
     h('button', { class: 'quiet', onclick: async () => { await api('POST', 'logout').catch(() => {}); machines.clear(); events = []; start(); } }, T.logout)),
     h('div', { class: 'lost', id: 'lost', role: 'status', hidden: true }, T.lost), h('main', { id: 'view' }));
 }
@@ -342,9 +364,23 @@ function draw() {
 }
 const panel = (title, ...content) => h('section', { class: 'panel' }, title ? h('h2', {}, title) : null, content);
 const head = names => h('thead', {}, h('tr', {}, names.map(([n, c]) => h('th', { class: c || '', scope: 'col' }, n))));
+/* Du plus récent au plus ancien. Des machines qui tombent ou reviennent à moins de 2 minutes d'écart forment une ligne. */
+function together(some) {
+  const all = [], open = {};
+  for (const e of [...some].reverse()) {
+    const group = open[e.kind];
+    if (['offline', 'online'].includes(e.kind) && !['denied', 'identity'].includes(e.subject)) {
+      if (group && group.last - e.time < 120) { group.last = e.time; group.events.push(e); continue; }
+      all.push(open[e.kind] = { last: e.time, events: [e] });
+    } else all.push({ events: [e] });
+  }
+  return all.flatMap(g => { const names = [...new Set(g.events.map(e => e.name))]; return names.length > 2 ? [{ e: g.events[0], names }] : g.events.map(e => ({ e, names: [e.name] })); });
+}
 function eventList(some, withName) {
   const good = ['recovered', 'online', 'disk-ok'];
-  return some.length ? some.slice(-60).reverse().map(e => {
+  return some.length ? together(some).slice(0, 60).map(({ e, names }) => {
+    if (names.length > 2) return h('li', {}, h('span', { class: 'badge ' + (e.kind === 'online' ? 'good' : 'bad') }, icon(e.kind === 'online' ? 'good' : 'bad')), h('div', {},
+      h('p', { class: 'plain' }, (e.kind === 'online' ? T.manyOnline : T.manyOffline)(names.length)), h('small', { title: moment(e.time) + '\n' + names.join(', ') }, T.ago(duration(Date.now() / 1000 - e.time)) + ' · ' + names.slice(0, 3).join(', ') + (names.length > 3 ? '…' : ''))));
     const kind = good.includes(e.kind) ? 'good' : e.kind in T.verbs ? 'off' : e.kind === 'restarted' ? 'wait' : 'bad', mark = e.kind in T.verbs ? e.kind : kind, plain = !e.subject.includes('/');
     return h('li', {}, h('span', { class: 'badge ' + kind }, icon(mark)), h('div', {},
       h('p', { class: plain ? 'plain' : null }, plain ? T.kinds[e.kind] || e.kind : [h('b', {}, short(e.subject)), ' ' + (T.kinds[e.kind] || e.kind)]),
@@ -353,14 +389,15 @@ function eventList(some, withName) {
 }
 
 /* Vue d'ensemble */
-let mode = localStorage.getItem('mode');
+let mode = localStorage.getItem('mode'), chosen = localStorage.getItem('group') || '';
+const NONE = '\n';
 function overview() {
   const hero = h('section', { class: 'panel hero' }), up = h('section', { class: 'panel' }), running = h('section', { class: 'panel' }), day = h('section', { class: 'panel' });
   const cards = h('div', { class: 'cards', id: 'list' }), rows = h('tbody'), feed = h('ul', { class: 'feed', id: 'events' }), none = h('div', { class: 'none' });
   const table = h('div', { class: 'panel scroll' }, h('table', {}, head([[T.name], [T.state], [T.containers], [T.processor], [T.mem], [T.disk]]), rows));
   const search = h('input', { type: 'search', placeholder: T.filter, 'aria-label': T.filter, value: filter, oninput: e => { filter = e.target.value; update(); } });
   const choice = ['cards', 'list'].map(name => h('button', { onclick: () => { localStorage.setItem('mode', mode = name); update(); } }, T[name]));
-  const known = new Map();
+  const known = new Map(), made = new Map(), groups = h('div', { class: 'groups', role: 'group', 'aria-label': T.groups });
   function update() {
     const all = [...machines.values()], sum = f => all.reduce((n, m) => n + f(m), 0), bad = problems(), listed = (mode || (all.length > 24 ? 'list' : 'cards')) === 'list';
     hero.className = 'panel hero ' + (bad.length ? 'bad' : 'good');
@@ -378,10 +415,24 @@ function overview() {
       return h('span', { 'data-tip': n + '\n' + clock(t) + ' – ' + clock(t + 3600) }, e); })));
 
     const words = filter.trim().toLowerCase();
-    const shown = all.filter(m => [m.config.name, m.config.address, m.config.account, ...Object.keys(m.containers)].some(t => t.toLowerCase().includes(words)))
+    const names = groupNames(), within = (m, g) => !g || (g === NONE ? !m.config.group : m.config.group === g);
+    if (chosen && !all.some(m => within(m, chosen))) chosen = '';
+    groups.hidden = !names.length;
+    const tabs = (names.length ? ['', ...names, ...(all.some(m => !m.config.group) ? [NONE] : [])] : []).map(g => {
+      const some = all.filter(m => within(m, g));
+      return [g, some.length, some.filter(m => health(m)[0] === 'bad').length, g === chosen];
+    });
+    // Refaits seulement s'ils changent : un bouton remplacé pendant un clic perdrait ce clic.
+    if (groups.dataset.now !== JSON.stringify(tabs)) {
+      groups.dataset.now = JSON.stringify(tabs);
+      const focus = [...groups.children].indexOf(document.activeElement);
+      groups.replaceChildren(...tabs.map(([g, total, ko]) => h('button', { 'aria-pressed': String(g === chosen), onclick: () => { localStorage.setItem('group', chosen = g); update(); } }, g === NONE ? T.noGroup : g || T.allGroups, h('span', { class: 'soft' }, total), ko ? h('span', { class: 'pill bad' }, icon('bad'), ko) : null)));
+      groups.children[focus]?.focus();
+    }
+    const shown = all.filter(m => within(m, chosen) && [m.config.name, m.config.address, m.config.account, m.config.group || '', ...Object.keys(m.containers)].some(t => t.toLowerCase().includes(words)))
       .sort((a, b) => RANK[health(a)[0]] - RANK[health(b)[0]] || a.config.name.localeCompare(b.config.name));
     choice.forEach((b, i) => b.setAttribute('aria-pressed', String(!!i === listed)));
-    for (const [id] of known) if (!machines.has(id)) known.delete(id);
+    for (const kept of [known, made]) for (const [id] of kept) if (!machines.has(id)) kept.delete(id);
     // Les cartes sont gardées d'un affichage à l'autre, pour ne perdre ni le clavier ni la bulle d'aide.
     if (!listed) shown.forEach((m, i) => {
       if (!known.has(m.config.id)) known.set(m.config.id, card());
@@ -389,13 +440,20 @@ function overview() {
       if (cards.children[i] !== c.el) cards.insertBefore(c.el, cards.children[i] || null);
     });
     while (cards.children.length > (listed ? 0 : shown.length)) cards.lastChild.remove();
-    rows.replaceChildren(...(listed ? shown.map(row) : []));
+    // Même raison : seule la ligne d'une machine qui a changé est refaite.
+    if (listed) shown.forEach((m, i) => {
+      const old = made.get(m.config.id);
+      if (old?.m !== m) { const el = row(m); old?.el.replaceWith(el); made.set(m.config.id, { m, el }); }
+      const el = made.get(m.config.id).el;
+      if (rows.children[i] !== el) rows.insertBefore(el, rows.children[i] || null);
+    });
+    while (rows.children.length > (listed ? shown.length : 0)) rows.lastChild.remove();
     cards.hidden = listed || !shown.length; table.hidden = !listed || !shown.length; none.hidden = shown.length > 0;
     none.replaceChildren(...(all.length ? [h('p', {}, T.nomatch)] : [logo(), h('h2', {}, T.first1), h('p', {}, T.empty), h('button', { class: 'main', onclick: addDialog }, icon('plus'), T.add)]));
     feed.replaceChildren(...eventList(events, true));
   }
   return { els: [h('div', { class: 'tiles' }, hero, up, running, day),
-    h('div', { class: 'columns' }, h('div', {}, h('div', { class: 'tools' }, search, h('div', { class: 'switch', role: 'group' }, choice)), cards, table, none), panel(T.events, feed))], update };
+    h('div', { class: 'columns' }, h('div', {}, h('div', { class: 'tools' }, search, h('div', { class: 'switch', role: 'group' }, choice)), groups, cards, table, none), panel(T.events, feed))], update };
 }
 function card() {
   const name = h('a', { class: 'name' }), address = h('small'), status = h('span'), body = h('div', { class: 'body' });
@@ -404,7 +462,7 @@ function card() {
   const live = [h('div', { class: 'metrics' }, cpu.el, mem.el), disk, boxes];
   return { el: h('article', { class: 'card' }, h('div', { class: 'title' }, h('div', {}, name, address), status), body), update(m) {
     const x = m.info.machine;
-    name.textContent = m.config.name; name.href = '#m=' + m.config.id; address.textContent = where(m.config); status.replaceChildren(pill(health(m)));
+    name.textContent = m.config.name; name.href = '#m=' + m.config.id; address.textContent = whereIn(m.config); status.replaceChildren(pill(health(m)));
     if (m.link === 'online' && x) {
       const last = m.history.at(-1) || [];
       cpu.v.textContent = percent(last[1]); mem.v.textContent = percent(last[2]); cpu.c.update(m.history, 1); mem.c.update(m.history, 2);
@@ -418,7 +476,7 @@ function card() {
 function row(m) {
   const x = m.link === 'online' ? m.info.machine : null, last = m.history.at(-1) || [];
   const cell = (v, b) => h('td', {}, x ? h('span', { class: 'measure' }, b, h('span', {}, percent(v))) : h('span', { class: 'soft' }, '–'));
-  return h('tr', {}, h('td', {}, h('a', { href: '#m=' + m.config.id }, m.config.name), h('small', {}, where(m.config))), h('td', {}, pill(health(m))), h('td', {}, m.link === 'online' ? count(m, 'good') + '/' + list(m).length : '–'),
+  return h('tr', {}, h('td', {}, h('a', { href: '#m=' + m.config.id }, m.config.name), h('small', {}, whereIn(m.config))), h('td', {}, pill(health(m))), h('td', {}, m.link === 'online' ? count(m, 'good') + '/' + list(m).length : '–'),
     cell(last[1], bar(last[1])), cell(last[2], bar(last[2], 100, 'mem')), cell(x?.disk, diskBar(x?.disk)));
 }
 
@@ -488,13 +546,13 @@ function addDialog() {
   const form = h('form', { onsubmit: async e => {
     e.preventDefault(); const f = form.elements; go.disabled = true; error.textContent = ''; go.textContent = T.wait;
     try {
-      const m = await api('POST', 'machines', { name: f.name.value, address: f.address.value, port: +f.port.value, account: f.account.value });
+      const m = await api('POST', 'machines', { name: f.name.value, address: f.address.value, port: +f.port.value, account: f.account.value, group: f.group.value });
       learn(m); draw(); d.close(); trustDialog(m);
     } catch (x) { error.textContent = explain(x); }
     go.disabled = false; go.textContent = T.next;
   } },
     h('div', { class: 'pair' }, field(T.addressHint, { name: 'address', required: true, autocomplete: 'off', spellcheck: 'false' }), field(T.port, { name: 'port', type: 'number', min: 1, max: 65535, value: 22, required: true })),
-    field(T.account, { name: 'account', required: true, autocomplete: 'off', spellcheck: 'false' }), field(T.nameHint, { name: 'name', autocomplete: 'off', maxlength: 60 }), error,
+    field(T.account, { name: 'account', required: true, autocomplete: 'off', spellcheck: 'false' }), field(T.nameHint, { name: 'name', autocomplete: 'off', maxlength: 60 }), groupField(chosen === NONE ? '' : chosen), error,
     h('div', { class: 'actions' }, h('button', { type: 'button', onclick: closeOf }, T.cancel), go));
   const d = dialog(T.add, form);
 }
@@ -529,12 +587,12 @@ function formDialog(title, button, fields, submit) {
 }
 function editDialog(m) {
   const c = m.config;
-  formDialog(T.editTitle, T.save, [field(T.name, { name: 'name', value: c.name, maxlength: 60, autocomplete: 'off' }),
+  formDialog(T.editTitle, T.save, [field(T.name, { name: 'name', value: c.name, maxlength: 60, autocomplete: 'off' }), groupField(c.group),
     h('div', { class: 'pair' }, field(T.addressHint, { name: 'address', value: c.address, required: true, autocomplete: 'off', spellcheck: 'false' }), field(T.port, { name: 'port', type: 'number', min: 1, max: 65535, value: c.port, required: true })),
     field(T.account, { name: 'account', value: c.account, required: true, autocomplete: 'off', spellcheck: 'false' }), h('p', { class: 'soft' }, T.accountText),
     field(T.userKey, { name: 'user_key', value: c.user_key, autocomplete: 'off', spellcheck: 'false' }), h('p', { class: 'soft' }, T.userKeyText)], async f => {
-    const changed = await api('POST', 'machines/' + c.id + '/edit', { name: f.name.value, address: f.address.value, port: +f.port.value, account: f.account.value, user_key: f.user_key.value });
-    if (!changed.config.trusted) return () => trustDialog(changed);
+    const changed = await api('POST', 'machines/' + c.id + '/edit', { name: f.name.value, address: f.address.value, port: +f.port.value, account: f.account.value, user_key: f.user_key.value, group: f.group.value });
+    if (c.trusted && !changed.config.trusted) return () => trustDialog(changed);
   });
 }
 function renewDialog(m) {
@@ -542,6 +600,18 @@ function renewDialog(m) {
     const renewed = await api('POST', 'machines/' + m.config.id + '/identity');
     return () => trustDialog(renewed);
   });
+}
+async function settingsDialog() {
+  const box = h('div'), error = h('p', { class: 'error', role: 'alert' });
+  const show = n => {
+    const change = on => async e => { e.target.disabled = true; error.textContent = ''; try { show(await api('POST', 'network', { on })); } catch (x) { error.textContent = explain(x); e.target.disabled = false; } };
+    box.replaceChildren(h('p', {}, n.on ? T.netOn : T.netOff),
+      ...(n.on ? [...n.addresses.flatMap(a => command(a)), h('p', { class: 'soft' }, T.netFire), h('p', { class: 'soft' }, T.netWarn), h('pre', { class: 'finger' }, n.fingerprint)] : [h('p', { class: 'soft' }, T.netWho), h('p', { class: 'soft' }, T.netFire)]),
+      local ? h('button', { class: n.on ? null : 'main', id: 'network', onclick: change(!n.on) }, n.on ? T.netClose : T.netOpen) : h('p', { class: 'soft' }, T.netHere));
+    error.textContent = n.error ? T.netFail + ' ' + n.error : '';
+  };
+  const d = dialog(T.settings, h('h3', {}, T.network), box, error, h('h3', {}, T.password), h('button', { onclick: () => { d.close(); passwordDialog(); } }, T.changePassword), h('div', { class: 'actions' }, h('button', { onclick: closeOf }, T.close)));
+  try { show(await api('GET', 'network')); } catch (x) { error.textContent = explain(x); }
 }
 function passwordDialog() {
   formDialog(T.changePassword, T.save, [field(T.oldPassword, { name: 'old', type: 'password', required: true, autocomplete: 'current-password' }),

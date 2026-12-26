@@ -1,9 +1,10 @@
 //! Page web et connexion par mot de passe.
 
 use crate::fleet::{Edit, Fleet, now};
+use crate::network::{self, Network};
 use crate::{hex, random_hex, replace_file};
 use argon2::Argon2;
-use axum::extract::{Path, Request, State};
+use axum::extract::{Extension, Path, Request, State};
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -22,19 +23,26 @@ use tokio_stream::{Stream, StreamExt};
 const COOKIE: &str = "podcontrol_supervisor";
 const SESSION: u64 = 12 * 3600;
 const MIN_PASSWORD: usize = 10;
+/// Signe de vie envoyé aux pages quand il n'y a rien d'autre à dire.
+const ALIVE: Duration = Duration::from_secs(5);
 
 pub struct App {
     pub fleet: Arc<Fleet>,
     data: PathBuf,
     pub port: u16,
+    pub network: Network,
     /// « sel:empreinte » du mot de passe, vide avant le premier réglage.
     password: Mutex<String>,
     setup: String,
     /// Sessions ouvertes et leur heure de fin.
     sessions: Mutex<HashMap<String, u64>>,
-    /// Un seul essai de mot de passe à la fois.
-    trying: tokio::sync::Mutex<()>,
+    /// Un seul essai de mot de passe à la fois, ici et depuis le réseau : le réseau ne peut pas bloquer ce PC.
+    trying: [tokio::sync::Mutex<()>; 2],
 }
+
+/// Vrai si la demande vient du réseau local, faux si elle vient de cette machine.
+#[derive(Clone, Copy)]
+struct Remote(bool);
 
 type Shared = State<Arc<App>>;
 type Failure = (StatusCode, Json<Value>);
@@ -48,12 +56,13 @@ impl App {
         let password = std::fs::read_to_string(data.join("password")).unwrap_or_default().trim().to_string();
         Arc::new(App {
             fleet,
+            network: Network::new(data.clone(), port),
             data,
             port,
             password: Mutex::new(password),
             setup: random_hex(8),
             sessions: Mutex::default(),
-            trying: tokio::sync::Mutex::default(),
+            trying: Default::default(),
         })
     }
 
@@ -97,12 +106,12 @@ impl App {
         Ok(())
     }
 
-    fn open_session(&self) -> Response {
+    fn open_session(&self, remote: bool) -> Response {
         let token = random_hex(32);
         let mut sessions = self.sessions.lock().unwrap();
         sessions.retain(|_, end| *end > now());
         sessions.insert(token.clone(), now() + SESSION);
-        let cookie = format!("{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={SESSION}");
+        let cookie = format!("{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={SESSION}{}", if remote { "; Secure" } else { "" });
         ([(header::SET_COOKIE, cookie)], Json(json!({}))).into_response()
     }
 }
@@ -121,7 +130,7 @@ async fn digest(password: String, salt: String) -> String {
     tokio::task::spawn_blocking(work).await.ok().and_then(Result::ok).unwrap_or_default()
 }
 
-pub fn router(app: Arc<App>) -> Router {
+pub fn router(app: Arc<App>, remote: bool) -> Router {
     Router::new()
         .route("/", get(|| async { ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], include_str!("../page/index.html")) }))
         .route("/style.css", get(|| async { ([(header::CONTENT_TYPE, "text/css; charset=utf-8")], include_str!("../page/style.css")) }))
@@ -131,6 +140,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
         .route("/api/password", post(change_password))
+        .route("/api/network", get(|State(app): Shared| async move { Json(app.network.state()) }).post(set_network))
         .route("/api/state", get(|State(app): Shared| async move { Json(app.fleet.state()) }))
         .route("/api/news", get(news))
         .route("/api/machines", post(add))
@@ -143,23 +153,30 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/machines/{id}/history", get(history))
         .route("/api/machines/{id}/logs/{*container}", get(logs))
         .route("/api/machines/{id}/action", post(action))
-        .layer(middleware::from_fn_with_state(app.clone(), guard))
+        .layer(middleware::from_fn_with_state((app.clone(), Remote(remote)), guard))
         .with_state(app)
 }
 
 /// Vérifie chaque demande : adresse locale, même origine, session ouverte.
-async fn guard(State(app): Shared, request: Request, next: Next) -> Response {
+async fn guard(State((app, remote)): State<(Arc<App>, Remote)>, mut request: Request, next: Next) -> Response {
+    request.extensions_mut().insert(remote);
     let headers = request.headers();
     let text = |name| headers.get(name).and_then(|v| v.to_str().ok());
     // Un site extérieur peut faire pointer son nom vers 127.0.0.1 : seul le nom demandé le trahit.
     let host = text(header::HOST).unwrap_or_default();
-    let local = [format!("127.0.0.1:{}", app.port), format!("localhost:{}", app.port)];
-    let same_origin = text(header::ORIGIN).is_none_or(|o| o.strip_prefix("http://") == Some(host));
+    let known = if remote.0 { app.network.is_open() && app.network.is_host(host) } else { [format!("127.0.0.1:{}", app.port), format!("localhost:{}", app.port)].iter().any(|l| l == host) };
+    let scheme = if remote.0 { "https://" } else { "http://" };
+    let same_origin = text(header::ORIGIN).is_none_or(|o| o.strip_prefix(scheme) == Some(host));
     let path = request.uri().path();
     let public = !path.starts_with("/api/") || ["/api/session", "/api/setup", "/api/login"].contains(&path);
 
-    let mut response = if !local.iter().any(|l| l == host) || (request.method() != Method::GET && !same_origin) {
+    // Le premier mot de passe et l'accès au réseau ne se règlent que sur cette machine.
+    let here_only = path == "/api/setup" || (path == "/api/network" && request.method() != Method::GET);
+
+    let mut response = if !known || (request.method() != Method::GET && !same_origin) {
         StatusCode::FORBIDDEN.into_response()
+    } else if remote.0 && here_only {
+        failure(StatusCode::FORBIDDEN, "here-only", "").into_response()
     } else if !public && !token(headers).is_some_and(|t| app.is_open(t)) {
         failure(StatusCode::UNAUTHORIZED, "login", "").into_response()
     } else {
@@ -177,17 +194,18 @@ async fn guard(State(app): Shared, request: Request, next: Next) -> Response {
     response
 }
 
-async fn session(State(app): Shared, headers: HeaderMap) -> Json<Value> {
+async fn session(State(app): Shared, Extension(remote): Extension<Remote>, headers: HeaderMap) -> Json<Value> {
     Json(json!({
         "setup": app.setup_code().is_some(),
         "open": token(&headers).is_some_and(|t| app.is_open(t)),
         "min_password": MIN_PASSWORD,
+        "local": !remote.0,
         "version": env!("CARGO_PKG_VERSION"),
     }))
 }
 
 async fn setup(State(app): Shared, Json(body): Json<Value>) -> Result<Response, Failure> {
-    let _one = app.trying.lock().await;
+    let _one = app.trying[0].lock().await;
     let password = body["password"].as_str().unwrap_or_default();
     if app.setup_code().is_none() || body["code"].as_str().map(str::trim) != app.setup_code() {
         tokio::time::sleep(Duration::from_secs(1)).await;
@@ -197,12 +215,12 @@ async fn setup(State(app): Shared, Json(body): Json<Value>) -> Result<Response, 
         return Err(failure(StatusCode::BAD_REQUEST, "short", ""));
     }
     app.set_password(password).await?;
-    Ok(app.open_session())
+    Ok(app.open_session(false))
 }
 
 /// Change le mot de passe et ferme toutes les autres sessions.
-async fn change_password(State(app): Shared, Json(body): Json<Value>) -> Result<Response, Failure> {
-    let _one = app.trying.lock().await;
+async fn change_password(State(app): Shared, Extension(remote): Extension<Remote>, Json(body): Json<Value>) -> Result<Response, Failure> {
+    let _one = app.trying[usize::from(remote.0)].lock().await;
     let password = body["password"].as_str().unwrap_or_default();
     app.check(body["old"].as_str().unwrap_or_default()).await?;
     if password.chars().count() < MIN_PASSWORD {
@@ -210,13 +228,13 @@ async fn change_password(State(app): Shared, Json(body): Json<Value>) -> Result<
     }
     app.set_password(password).await?;
     app.sessions.lock().unwrap().clear();
-    Ok(app.open_session())
+    Ok(app.open_session(remote.0))
 }
 
-async fn login(State(app): Shared, Json(body): Json<Value>) -> Result<Response, Failure> {
-    let _one = app.trying.lock().await;
+async fn login(State(app): Shared, Extension(remote): Extension<Remote>, Json(body): Json<Value>) -> Result<Response, Failure> {
+    let _one = app.trying[usize::from(remote.0)].lock().await;
     app.check(body["password"].as_str().unwrap_or_default()).await?;
-    Ok(app.open_session())
+    Ok(app.open_session(remote.0))
 }
 
 async fn logout(State(app): Shared, headers: HeaderMap) -> Json<Value> {
@@ -224,20 +242,25 @@ async fn logout(State(app): Shared, headers: HeaderMap) -> Json<Value> {
     Json(json!({}))
 }
 
+async fn set_network(State(app): Shared, Json(body): Json<Value>) -> Result<Json<Value>, Failure> {
+    let done = network::set(&app, body["on"] == true).await;
+    done.map(|_| Json(app.network.state())).map_err(|e| failure(StatusCode::INTERNAL_SERVER_ERROR, "failed", &e.to_string()))
+}
+
 /// Nouvelles en continu, jusqu'à la fin de la session.
-async fn news(State(app): Shared, headers: HeaderMap) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+async fn news(State(app): Shared, Extension(remote): Extension<Remote>, headers: HeaderMap) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let token = token(&headers).unwrap_or_default().to_string();
     let stream = BroadcastStream::new(app.fleet.news.subscribe())
-        .take_while(move |_| app.is_open(&token))
+        .take_while(move |_| app.is_open(&token) && (!remote.0 || app.network.is_open()))
         // Une page trop lente a manqué des messages : elle recharge tout.
         .map(|m| Ok(Event::default().data(m.as_deref().unwrap_or(r#"{"type":"reload"}"#))));
-    Sse::new(stream).keep_alive(KeepAlive::default())
+    Sse::new(stream).keep_alive(KeepAlive::new().interval(ALIVE).event(Event::default().event("alive").data("1")))
 }
 
 async fn add(State(app): Shared, Json(body): Json<Value>) -> Result<Json<Value>, Failure> {
     let text = |key: &str| body[key].as_str().unwrap_or_default();
     let port = body["port"].as_u64().and_then(|p| p.try_into().ok()).unwrap_or(0);
-    let added = app.fleet.add(text("name"), text("address"), port, text("account")).await;
+    let added = app.fleet.add(text("name"), text("address"), port, text("account"), text("group")).await;
     added.map(Json).map_err(|(code, detail)| failure(StatusCode::BAD_REQUEST, code, &detail))
 }
 
@@ -255,8 +278,8 @@ async fn identity(State(app): Shared, Path(id): Path<String>) -> Result<Json<Val
     renewed.map(Json).map_err(|(code, detail)| failure(StatusCode::BAD_REQUEST, code, &detail))
 }
 
-async fn terminal(State(app): Shared, Path(id): Path<String>) -> Result<Json<Value>, Failure> {
-    app.fleet.terminal(&id).map(Json).map_err(|e| failure(StatusCode::BAD_REQUEST, "failed", &e))
+async fn terminal(State(app): Shared, Extension(remote): Extension<Remote>, Path(id): Path<String>) -> Result<Json<Value>, Failure> {
+    app.fleet.terminal(&id, remote.0).map(Json).map_err(|e| failure(StatusCode::BAD_REQUEST, "failed", &e))
 }
 
 async fn reconnect(State(app): Shared, Path(id): Path<String>) -> Result<Json<Value>, Failure> {

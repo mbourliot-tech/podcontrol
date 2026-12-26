@@ -1,9 +1,10 @@
-//! Superviseur : une page web qui surveille plusieurs machines podcontrol à travers SSH, en lecture seule.
-//! La page n'est servie qu'à cette machine (127.0.0.1).
+//! Superviseur : une page web qui surveille plusieurs machines podcontrol à travers SSH.
+//! La page n'est servie qu'à cette machine (127.0.0.1), sauf si l'utilisateur l'ouvre au réseau local.
 // Pas de fenêtre de terminal : sous Windows, le programme vit dans une icône près de l'horloge.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod fleet;
+mod network;
 mod ssh;
 #[cfg(windows)]
 mod tray;
@@ -107,7 +108,8 @@ async fn main() {
     tray::start(app.clone(), data);
     #[cfg(not(windows))]
     println!("Ctrl+C to stop.");
-    if let Err(e) = axum::serve(listener, web::router(app)).await {
+    network::resume(&app).await;
+    if let Err(e) = axum::serve(listener, web::router(app, false)).await {
         fail(&e.to_string());
     }
 }

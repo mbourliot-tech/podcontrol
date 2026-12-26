@@ -21,6 +21,8 @@ const SILENCE: Duration = Duration::from_secs(100);
 /// Taille maximale d'un message, pour qu'une machine ne puisse pas remplir la mémoire.
 const MAX_MESSAGE: u64 = 4 * 1024 * 1024;
 const MAX_EVENTS: usize = 500;
+/// Une machine muette ne garde pas plus longtemps sa place parmi les connexions en cours : les autres attendraient.
+const OPENING: Duration = Duration::from_secs(1);
 /// Un conteneur qui redémarre en boucle n'est signalé qu'une fois pendant cette durée.
 const REPEAT: u64 = 600;
 const DISK_LIMIT: f64 = 90.0;
@@ -50,6 +52,8 @@ pub struct Config {
     /// Clé SSH de l'utilisateur pour ouvrir podcontrol dans un terminal ; vide : celle de sa configuration.
     #[serde(default)]
     pub user_key: String,
+    #[serde(default)]
+    pub group: String,
 }
 
 impl Config {
@@ -250,7 +254,7 @@ pub struct Fleet {
     /// Messages pour les pages ouvertes.
     pub news: broadcast::Sender<Arc<str>>,
     /// Connexions en cours d'ouverture : un gros parc ne se connecte pas d'un seul coup.
-    opening: Semaphore,
+    opening: Arc<Semaphore>,
 }
 
 impl Fleet {
@@ -280,7 +284,7 @@ impl Fleet {
             machines: Mutex::new(machines),
             events: Mutex::new(events),
             news: broadcast::channel(1024).0,
-            opening: Semaphore::new(20),
+            opening: Arc::new(Semaphore::new(20)),
         });
         let ids: Vec<String> = fleet.machines().keys().cloned().collect();
         for id in ids {
@@ -370,7 +374,7 @@ impl Fleet {
     }
 
     /// Prépare une machine : crée sa clé et lit son identité, que l'utilisateur doit encore vérifier.
-    pub async fn add(&self, name: &str, address: &str, port: u16, account: &str) -> Result<Value, (&'static str, String)> {
+    pub async fn add(&self, name: &str, address: &str, port: u16, account: &str, group: &str) -> Result<Value, (&'static str, String)> {
         let (address, account) = (address.trim(), account.trim());
         if !is_address(address) || !is_account(account) || port == 0 {
             return Err(("invalid", String::new()));
@@ -390,6 +394,7 @@ impl Fleet {
             fingerprint: String::new(),
             trusted: false,
             user_key: String::new(),
+            group: clean_name(group),
         };
         config.public_key = ssh::create_key(&self.data, &config.id).await.map_err(|e| ("failed", e))?;
         match ssh::identity(&self.data, &config.target()).await {
@@ -427,6 +432,7 @@ impl Fleet {
             let c = &mut m.config;
             let moved = (&*c.address, c.port) != (address, new.port);
             let other_account = c.account != account;
+            c.group = clean_name(&new.group);
             c.name = if name.is_empty() { address.into() } else { name };
             (c.address, c.port, c.account, c.user_key) = (address.into(), new.port, account.into(), user_key);
             if other_account {
@@ -467,11 +473,14 @@ impl Fleet {
     }
 
     /// Ouvre podcontrol dans un terminal de cet ordinateur, ou renvoie la commande à y lancer.
-    pub fn terminal(&self, id: &str) -> Result<Value, String> {
+    #[cfg_attr(not(windows), allow(unused_variables))]
+    pub fn terminal(&self, id: &str, remote: bool) -> Result<Value, String> {
         let config = self.machines().get(id).filter(|m| m.config.trusted).map(|m| m.config.clone()).ok_or("")?;
+        // Depuis un autre appareil, le terminal s'ouvrirait sur le mauvais écran.
         #[cfg(windows)]
-        return ssh::open_terminal(&self.data, &config.target(), &config.user_key).map(|_| json!({})).map_err(|e| e.to_string());
-        #[cfg(not(windows))]
+        if !remote {
+            return ssh::open_terminal(&self.data, &config.target(), &config.user_key).map(|_| json!({})).map_err(|e| e.to_string());
+        }
         Ok(json!({"command": format!("ssh -t -p {} {}@{} .local/bin/podcontrol", config.port, config.account, config.address)}))
     }
 
@@ -606,7 +615,11 @@ impl Fleet {
 
     /// Suit une machine jusqu'à la coupure. Renvoie la cause, son détail et si un état a été reçu.
     async fn follow(&self, config: &Config) -> (&'static str, String, bool) {
-        let mut opening = self.opening.acquire().await.ok();
+        let place = self.opening.clone().acquire_owned().await;
+        let opening = tokio::spawn(async move {
+            sleep(OPENING).await;
+            drop(place);
+        });
         let mut child = match ssh::connect(&self.data, &config.target(), "yes", "podcontrol follow").spawn() {
             Ok(child) => child,
             Err(e) => return ("no-ssh", e.to_string(), false),
@@ -649,7 +662,7 @@ impl Fleet {
                     return ("protocol", message["protocol"].to_string(), false);
                 }
                 online = true;
-                opening = None;
+                opening.abort();
                 if self.update(&config.id, |m| std::mem::take(&mut m.reported)) == Some(true) {
                     self.record(config, "online", "");
                 }
@@ -666,7 +679,7 @@ impl Fleet {
                 self.record(config, kind, &subject);
             }
         }
-        drop(opening);
+        opening.abort();
         let _ = child.wait().await;
         let text = errors.await.unwrap_or_default();
         (if online { "closed" } else { ssh::cause(&text) }, ssh::last_line(&text), online)
@@ -681,6 +694,7 @@ pub struct Edit {
     port: u16,
     account: String,
     user_key: String,
+    group: String,
 }
 
 fn clean_name(name: &str) -> String {
@@ -735,7 +749,7 @@ mod tests {
         let text = |s: &str| s.to_string();
         Machine::new(Config {
             id: text("00"), name: text("m"), address: text("m"), port: 22, account: text("a"),
-            public_key: text(""), key_type: text(""), fingerprint: text(""), trusted: true, user_key: text(""),
+            public_key: text(""), key_type: text(""), fingerprint: text(""), trusted: true, user_key: text(""), group: text(""),
         })
     }
 
