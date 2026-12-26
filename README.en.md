@@ -47,6 +47,11 @@ press `L` to switch.
   does this once: `sudo loginctl enable-linger ACCOUNT`
 - A terminal with 24-bit colors and braille characters, for example Windows Terminal
 
+## Download
+
+Ready-made programs are in the [releases](https://github.com/mbourliot-tech/podcontrol/releases): `podcontrol` for the
+Linux x86_64 server, and `podcontrol-supervisor.exe` for Windows.
+
 ## Build
 
 Rust 1.88 or later is required. These commands produce a static binary, including from Windows:
@@ -104,15 +109,16 @@ Log in directly with this account: through `su`, the systemd user session is mis
 
 ## Commands without the interface
 
-`podcontrol status`, `follow` and `logs NAME` print the state of the account as JSON, read-only, for example for a
-supervisor connected over SSH. An SSH key can be restricted to these commands. See [docs/remote.md](docs/remote.md).
+`podcontrol status`, `follow` and `logs NAME` print the state of the account as JSON; `start`, `stop` and `restart NAME`
+act on a container. The supervisor uses them, with an SSH key restricted to these commands. See [docs/remote.md](docs/remote.md).
 
 ## Supervisor
 
 ![Supervisor, with example data](docs/supervisor.en.png)
 
-`podcontrol-supervisor` shows several machines in one web page, read-only, over SSH. It runs on Windows, in an icon
-near the clock, and warns you with a notification; the Linux version has not been tried yet. See [docs/supervisor.md](docs/supervisor.md).
+`podcontrol-supervisor` shows several machines in one web page, over SSH, with 7 days of curves. It runs on Windows,
+in an icon near the clock, and warns you with a notification; the Linux version has not been tried yet. It can read logs,
+start, stop and restart, only if the machine allows it. See [docs/supervisor.md](docs/supervisor.md).
 
 ## Where the files are
 

@@ -1,8 +1,10 @@
-//! Commandes sans interface, en lecture seule, pour un superviseur : une ligne de JSON par message.
+//! Commandes sans interface pour un superviseur : une ligne de JSON par message.
+//! Une clé SSH peut y être limitée ; les logs et les actions demandent alors une autorisation.
 //! Le format est décrit dans docs/remote.md ; PROTOCOL change s'il devient incompatible.
 
 use crate::backend::{self, Item, Kind};
 use crate::host::Host;
+use crate::lang::tr;
 use crate::watch;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -20,6 +22,14 @@ enum Request {
     /// Secondes entre deux mesures.
     Follow(u64),
     Logs(String),
+    /// start, stop ou restart, puis le conteneur.
+    Action(&'static str, String),
+}
+
+#[derive(Clone, Copy)]
+struct Rights {
+    logs: bool,
+    actions: bool,
 }
 
 fn parse(words: &[&str]) -> Result<Request, String> {
@@ -31,7 +41,10 @@ fn parse(words: &[&str]) -> Result<Request, String> {
             _ => Err("--interval: 5 to 300 seconds".into()),
         },
         ["logs", name] => Ok(Request::Logs(name.to_string())),
-        _ => Err("expected: status | follow [--interval SECONDS] | logs NAME".into()),
+        ["start", name] => Ok(Request::Action("start", name.to_string())),
+        ["stop", name] => Ok(Request::Action("stop", name.to_string())),
+        ["restart", name] => Ok(Request::Action("restart", name.to_string())),
+        _ => Err("expected: status | follow [--interval SECONDS] | logs NAME | start NAME | stop NAME | restart NAME".into()),
     }
 }
 
@@ -40,17 +53,22 @@ fn parse(words: &[&str]) -> Result<Request, String> {
 pub fn main(args: &[String]) -> i32 {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let asked = env::var("SSH_ORIGINAL_COMMAND").unwrap_or_default();
-    let (words, logs_allowed) = match args[..] {
-        ["remote"] => (client_words(&asked), false),
-        ["remote", "--logs"] => (client_words(&asked), true),
-        _ => (args, true),
+    let remote = args.first() == Some(&"remote") && args[1..].iter().all(|a| ["--logs", "--actions"].contains(a));
+    let (words, rights) = if remote {
+        (client_words(&asked), Rights { logs: args.contains(&"--logs"), actions: args.contains(&"--actions") })
+    } else {
+        (args, Rights { logs: true, actions: true })
     };
     let result = match parse(&words) {
         Err(e) => Err(("bad-request", e)),
-        Ok(Request::Logs(_)) if !logs_allowed => Err(("logs-not-allowed", "logs are not allowed for this key".into())),
+        Ok(Request::Action(..)) if !rights.actions => {
+            Err(("actions-not-allowed", "actions are not allowed for this key".into()))
+        }
+        Ok(Request::Action(verb, name)) => action(verb, &name, remote),
+        Ok(Request::Logs(_)) if !rights.logs => Err(("logs-not-allowed", "logs are not allowed for this key".into())),
         Ok(Request::Logs(name)) => logs(&name),
-        Ok(Request::Status) => Feed::default().status(logs_allowed).map_err(|e| ("failed", e)).map(|s| send(&s).is_ok()),
-        Ok(Request::Follow(interval)) => follow(Duration::from_secs(interval), logs_allowed).map_err(|e| ("failed", e)).map(|_| true),
+        Ok(Request::Status) => Feed::default().status(rights).map_err(|e| ("failed", e)).map(|s| send(&s).is_ok()),
+        Ok(Request::Follow(interval)) => follow(Duration::from_secs(interval), rights).map_err(|e| ("failed", e)).map(|_| true),
     };
     match result {
         Ok(_) => 0,
@@ -76,10 +94,29 @@ fn send(message: &Value) -> io::Result<()> {
     out.flush()
 }
 
-fn logs(name: &str) -> Result<bool, (&'static str, String)> {
+fn find(name: &str) -> Result<Item, (&'static str, String)> {
     let items = backend::states().map_err(|e| ("failed", e))?;
     let item = items.iter().find(|i| id(i) == name).or_else(|| items.iter().find(|i| i.name == name));
-    let item = item.ok_or_else(|| ("unknown-container", format!("no container {name}")))?;
+    item.cloned().ok_or_else(|| ("unknown-container", format!("no container {name}")))
+}
+
+fn action(verb: &'static str, name: &str, remote: bool) -> Result<bool, (&'static str, String)> {
+    let item = find(name)?;
+    if remote {
+        // La machine garde sa propre trace, même si celle du superviseur disparaît.
+        let what = match verb {
+            "start" => tr("lancement demandé par le superviseur"),
+            "stop" => tr("arrêt demandé par le superviseur"),
+            _ => tr("relance demandée par le superviseur"),
+        };
+        watch::record(&format!("{} : {what}", item.name)).map_err(|e| ("failed", e))?;
+    }
+    backend::action(&item, verb).map_err(|e| ("failed", e))?;
+    Ok(send(&json!({"type": "done", "time": watch::now(), "id": id(&item), "action": verb})).is_ok())
+}
+
+fn logs(name: &str) -> Result<bool, (&'static str, String)> {
+    let item = &find(name)?;
     let text = backend::logs(item).map_err(|e| ("failed", e))?;
     let lines: Vec<&str> = text.lines().collect();
     Ok(send(&json!({"type": "logs", "time": watch::now(), "id": id(item), "lines": lines})).is_ok())
@@ -156,7 +193,7 @@ impl Feed {
     }
 
     /// État complet. Deux mesures à une seconde d'écart, pour connaître l'occupation du cpu.
-    fn status(&mut self, logs_allowed: bool) -> Result<Value, String> {
+    fn status(&mut self, rights: Rights) -> Result<Value, String> {
         self.metrics(&backend::list()?);
         thread::sleep(Duration::from_secs(1));
         let items = backend::list()?;
@@ -169,7 +206,8 @@ impl Feed {
             "time": watch::now(),
             "host": watch::host_name(),
             "account": env::var("USER").unwrap_or_default(),
-            "logs_allowed": logs_allowed,
+            "logs_allowed": rights.logs,
+            "actions_allowed": rights.actions,
             "machine": machine,
             "containers": self.states,
             "metrics": metrics,
@@ -179,9 +217,9 @@ impl Feed {
 
 /// Envoie l'état complet, puis les changements dès qu'ils sont vus et les mesures à intervalle fixe.
 /// S'arrête quand la connexion est fermée : l'envoi échoue alors.
-fn follow(interval: Duration, logs_allowed: bool) -> Result<(), String> {
+fn follow(interval: Duration, rights: Rights) -> Result<(), String> {
     let mut feed = Feed::default();
-    if send(&feed.status(logs_allowed)?).is_err() {
+    if send(&feed.status(rights)?).is_err() {
         return Ok(());
     }
     let mut measured = Instant::now();
@@ -227,7 +265,8 @@ mod tests {
         assert_eq!(parse(&client_words("podcontrol status")), Ok(Request::Status));
         assert_eq!(parse(&client_words(".local/bin/podcontrol follow --interval 60")), Ok(Request::Follow(60)));
         assert_eq!(parse(&client_words("logs quadlet/web")), Ok(Request::Logs("quadlet/web".into())));
-        for bad in ["", "bash", "status; id", "status && id", "follow --interval 1", "logs", "logs a b", "remote --logs", "collecte", "podcontrol podcontrol status"] {
+        assert_eq!(parse(&client_words("restart quadlet/web")), Ok(Request::Action("restart", "quadlet/web".into())));
+        for bad in ["", "start", "stop a b", "kill web", "bash", "status; id", "status && id", "follow --interval 1", "logs", "logs a b", "remote --logs", "collecte", "podcontrol podcontrol status"] {
             assert!(parse(&client_words(bad)).is_err(), "{bad}");
         }
     }

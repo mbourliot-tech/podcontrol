@@ -1,6 +1,13 @@
 'use strict';
 const TEXT = {
   fr: {
+    ranges: { 7200: '2 heures', 86400: '24 heures', 604800: '7 jours' }, average: p => 'moyenne ' + p, period: 'Période des courbes',
+    logs: 'Logs', refresh: 'Actualiser', search: 'Chercher dans les logs', nologs: 'Aucune ligne.', loading: 'Lecture des logs…', actionsCol: 'Actions',
+    verbs: { start: 'Lancer', stop: 'Arrêter', restart: 'Relancer' }, sure: { stop: n => 'Arrêter ' + n + ' ?', restart: n => 'Relancer ' + n + ' ?' }, sureText: { stop: 'Il ne répondra plus jusqu\'à ce que vous le relanciez.', restart: 'Il ne répondra plus pendant quelques secondes.' },
+    asked: { start: n => 'Lancement de ' + n + ' demandé', stop: n => n + ' est arrêté', restart: n => 'Relance de ' + n + ' demandée' }, working: 'En cours…',
+    rights: 'Autorisations', rightLogs: 'Lire les logs', rightActions: 'Lancer, arrêter, relancer', yes: 'autorisé', no: 'non autorisé', change: 'Changer',
+    rightsText: 'C\'est la machine qui décide, dans la ligne de la clé du superviseur. Choisissez, puis lancez cette commande sur la machine avec le compte', logsWarn: 'Les logs peuvent contenir des adresses ou des identifiants.', check: 'C\'est fait, vérifier', checking: 'Vérification…', notyet: 'La machine n\'a pas pris ce choix en compte : vérifiez que la commande a été lancée avec le bon compte.', saved: 'Autorisations à jour',
+    old: 'Installez d\'abord podcontrol 0.2.0 ou plus récent sur cette machine.',
     role: 'Superviseur', fine: 'Tout fonctionne', fineText: 'Aucune machine ni aucun conteneur en panne.', look: n => n > 1 ? n + ' points à regarder' : '1 point à regarder', more: n => 'et ' + n + ' de plus',
     machinesUp: 'Machines en ligne', containersUp: 'Conteneurs actifs', day: 'Événements sur 24 heures', offlineN: 'injoignable', pendingN: 'en attente', failedN: 'en échec', stoppedN: 'arrêté', activeN: 'actif', unknownN: 'sans nouvelles',
     cards: 'Cartes', list: 'Liste', theme: 'Changer de thème', back: 'Toutes les machines', processor: 'Processeur', values: 'Voir les valeurs', time: 'Heure', ago: d => 'il y a ' + d, now: 'maintenant', first1: 'Aucune machine pour l\'instant',
@@ -20,16 +27,23 @@ const TEXT = {
     authorize: 'Autoriser', remove: 'Retirer cette machine', removeAsk: 'Retirer cette machine du superviseur ?',
     removeText: 'Sa clé est effacée d\'ici. Les conteneurs ne sont pas touchés. Pensez à retirer aussi la ligne qui finit par ceci, dans ~/.ssh/authorized_keys sur la machine :',
     step1: '1. Vérifier que c\'est la bonne machine', step1Text: 'Sur la machine, lancez cette commande :', step1Same: 'Elle doit afficher exactement cette empreinte :',
-    step2: '2. Autoriser le superviseur', step2Text: 'Sur la machine, avec le compte', step2Text2: ', lancez cette commande. Cette clé peut seulement lire l\'état : ni terminal, ni logs, ni action.',
+    step2: '2. Autoriser le superviseur', step2Text: 'Sur la machine, avec le compte', step2Text2: ', lancez cette commande. Cette clé peut seulement lire l\'état : ni terminal, ni logs, ni action. Vous pourrez autoriser les logs et les actions plus tard.',
     confirm: 'C\'est fait, commencer', testing: 'Essai de l\'accès…',
     first: 'La machine refuse encore la clé. Lancez d\'abord la commande de l\'étape 2 avec le bon compte, puis recommencez.',
-    errors: { password: 'Mot de passe refusé.', code: 'Ce code n\'est pas le bon : ouvrez la page depuis l\'icône près de l\'horloge, il se remplit tout seul.', short: 'Mot de passe trop court.', invalid: 'Adresse, port ou compte non valable.', duplicate: 'Cette machine est déjà dans la liste.', unreachable: 'Machine injoignable.', failed: 'Échec.', network: 'Le superviseur ne répond pas.' },
+    errors: { password: 'Mot de passe refusé.', code: 'Ce code n\'est pas le bon : ouvrez la page depuis l\'icône près de l\'horloge, il se remplit tout seul.', short: 'Mot de passe trop court.', invalid: 'Adresse, port ou compte non valable.', duplicate: 'Cette machine est déjà dans la liste.', unreachable: 'Machine injoignable.', failed: 'Échec.', network: 'Le superviseur ne répond pas.', 'logs-not-allowed': 'La machine n\'autorise pas la lecture des logs.', 'actions-not-allowed': 'La machine n\'autorise pas les actions.', 'unknown-container': 'Ce conteneur n\'existe plus.', 'bad-request': 'podcontrol est trop ancien sur cette machine.' },
     causes: { unreachable: 'pas de réponse en SSH', denied: 'clé refusée : la machine n\'autorise pas le superviseur', identity: 'l\'identité de la machine a changé : réinstallée, ou une autre machine répond à sa place', 'no-podcontrol': 'podcontrol absent de la machine', protocol: 'version de podcontrol incompatible', 'bad-answer': 'réponse incomprise', silent: 'plus aucune nouvelle', closed: 'connexion coupée', refused: 'demande refusée par podcontrol', 'no-ssh': 'ssh introuvable sur cet ordinateur' },
-    kinds: { offline: 'machine injoignable', online: 'machine revenue', failed: 'en échec', recovered: 'rétabli', restarted: 's\'est arrêté seul, relancé par systemd', 'disk-full': 'disque presque plein', 'disk-ok': 'disque revenu à la normale' },
+    kinds: { start: 'lancé depuis le superviseur', stop: 'arrêté depuis le superviseur', restart: 'relancé depuis le superviseur', 'action-failed': ': l\'action demandée a échoué', offline: 'machine injoignable', online: 'machine revenue', failed: 'en échec', recovered: 'rétabli', restarted: 's\'est arrêté seul, relancé par systemd', 'disk-full': 'disque presque plein', 'disk-ok': 'disque revenu à la normale' },
     states: { active: 'actif', running: 'actif', failed: 'en échec', inactive: 'arrêté', exited: 'arrêté', created: 'créé', paused: 'en pause', activating: 'démarrage', deactivating: 'arrêt en cours', 'auto-restart': 'relance…', 'not-found': 'introuvable' },
     units: ['s', 'min', 'h', 'j'],
   },
   en: {
+    ranges: { 7200: '2 hours', 86400: '24 hours', 604800: '7 days' }, average: p => 'average ' + p, period: 'Period of the curves',
+    logs: 'Logs', refresh: 'Refresh', search: 'Search the logs', nologs: 'No line.', loading: 'Reading the logs…', actionsCol: 'Actions',
+    verbs: { start: 'Start', stop: 'Stop', restart: 'Restart' }, sure: { stop: n => 'Stop ' + n + '?', restart: n => 'Restart ' + n + '?' }, sureText: { stop: 'It will not answer until you start it again.', restart: 'It will not answer for a few seconds.' },
+    asked: { start: n => 'Start of ' + n + ' requested', stop: n => n + ' is stopped', restart: n => 'Restart of ' + n + ' requested' }, working: 'Working…',
+    rights: 'Permissions', rightLogs: 'Read the logs', rightActions: 'Start, stop, restart', yes: 'allowed', no: 'not allowed', change: 'Change',
+    rightsText: 'The machine decides, in the line of the supervisor\'s key. Choose, then run this command on the machine with the account', logsWarn: 'Logs may contain addresses or credentials.', check: 'Done, check', checking: 'Checking…', notyet: 'The machine did not take this choice into account: check that the command was run with the right account.', saved: 'Permissions updated',
+    old: 'First install podcontrol 0.2.0 or later on this machine.',
     role: 'Supervisor', fine: 'Everything is running', fineText: 'No machine or container is down.', look: n => n > 1 ? n + ' things to look at' : '1 thing to look at', more: n => 'and ' + n + ' more',
     machinesUp: 'Machines online', containersUp: 'Containers running', day: 'Events over 24 hours', offlineN: 'unreachable', pendingN: 'waiting', failedN: 'failed', stoppedN: 'stopped', activeN: 'running', unknownN: 'no news',
     cards: 'Cards', list: 'List', theme: 'Change theme', back: 'All machines', processor: 'Processor', values: 'Show values', time: 'Time', ago: d => d + ' ago', now: 'now', first1: 'No machine yet',
@@ -49,12 +63,12 @@ const TEXT = {
     authorize: 'Authorize', remove: 'Remove this machine', removeAsk: 'Remove this machine from the supervisor?',
     removeText: 'Its key is deleted here. The containers are not touched. Remember to remove the line ending with this, in ~/.ssh/authorized_keys on the machine:',
     step1: '1. Check that it is the right machine', step1Text: 'On the machine, run this command:', step1Same: 'It must show exactly this fingerprint:',
-    step2: '2. Authorize the supervisor', step2Text: 'On the machine, with the account', step2Text2: ', run this command. This key can only read the state: no terminal, no logs, no action.',
+    step2: '2. Authorize the supervisor', step2Text: 'On the machine, with the account', step2Text2: ', run this command. This key can only read the state: no terminal, no logs, no action. You can allow logs and actions later.',
     confirm: 'Done, start', testing: 'Testing access…',
     first: 'The machine still refuses the key. First run the command of step 2 with the right account, then try again.',
-    errors: { password: 'Wrong password.', code: 'Wrong code: open the page from the icon near the clock, it is filled in for you.', short: 'Password too short.', invalid: 'Invalid address, port or account.', duplicate: 'This machine is already in the list.', unreachable: 'Machine unreachable.', failed: 'Failed.', network: 'The supervisor is not answering.' },
+    errors: { password: 'Wrong password.', code: 'Wrong code: open the page from the icon near the clock, it is filled in for you.', short: 'Password too short.', invalid: 'Invalid address, port or account.', duplicate: 'This machine is already in the list.', unreachable: 'Machine unreachable.', failed: 'Failed.', network: 'The supervisor is not answering.', 'logs-not-allowed': 'The machine does not allow reading logs.', 'actions-not-allowed': 'The machine does not allow actions.', 'unknown-container': 'This container no longer exists.', 'bad-request': 'podcontrol is too old on this machine.' },
     causes: { unreachable: 'no answer over SSH', denied: 'key refused: the machine does not authorize the supervisor', identity: 'the machine\'s identity has changed: reinstalled, or another machine is answering instead', 'no-podcontrol': 'podcontrol is not on the machine', protocol: 'incompatible podcontrol version', 'bad-answer': 'answer not understood', silent: 'no more news', closed: 'connection closed', refused: 'request refused by podcontrol', 'no-ssh': 'ssh not found on this computer' },
-    kinds: { offline: 'machine unreachable', online: 'machine back', failed: 'failed', recovered: 'recovered', restarted: 'stopped by itself, restarted by systemd', 'disk-full': 'disk almost full', 'disk-ok': 'disk back to normal' },
+    kinds: { start: 'started from the supervisor', stop: 'stopped from the supervisor', restart: 'restarted from the supervisor', 'action-failed': ': the requested action failed', offline: 'machine unreachable', online: 'machine back', failed: 'failed', recovered: 'recovered', restarted: 'stopped by itself, restarted by systemd', 'disk-full': 'disk almost full', 'disk-ok': 'disk back to normal' },
     states: {},
     units: ['s', 'min', 'h', 'd'],
   },
@@ -86,6 +100,7 @@ function svg(tag, props, ...children) {
 const PATHS = {
   good: 'M4 8.5l2.7 2.7L12 5.5', bad: 'M8 4v5M8 11.8v.2', off: 'M5 8h6', wait: 'M8 5v3.2l2 1.2M13.5 8a5.5 5.5 0 11-11 0 5.5 5.5 0 0111 0z',
   back: 'M9.5 3.5L5 8l4.5 4.5', theme: 'M13 9.5A5.5 5.5 0 116.5 3 4.5 4.5 0 0013 9.5z', plus: 'M8 3.5v9M3.5 8h9',
+  logs: 'M3.5 4h9M3.5 8h9M3.5 12h5', start: 'M5.5 3.5l6 4.5-6 4.5z', stop: 'M4.5 4.5h7v7h-7z', restart: 'M12.5 8a4.5 4.5 0 11-1.4-3.2M12.6 2.6v2.7H9.9',
 };
 const icon = name => svg('svg', { viewBox: '0 0 16 16', class: 'icon', 'aria-hidden': 'true' }, svg('path', { d: PATHS[name] }));
 const logo = () => svg('svg', { viewBox: '0 0 32 32', class: 'logo', 'aria-hidden': 'true' },
@@ -110,6 +125,7 @@ function duration(seconds) {
   if (s < 86400) return Math.floor(s / 3600) + ' ' + u[2];
   return Math.floor(s / 86400) + ' ' + u[3];
 }
+const dated = t => new Date(t * 1000).toLocaleString(lang, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 const clock = t => new Date(t * 1000).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' });
 const moment = t => new Date(t * 1000).toLocaleString(lang, { dateStyle: 'medium', timeStyle: 'medium' });
 // Mêmes unités que podcontrol : 1024 pour la machine, 1000 pour les conteneurs (Podman).
@@ -166,7 +182,8 @@ function blocks(m) {
   return h('div', { class: 'blocks', role: 'img', 'aria-label': label }, all.slice(0, 60).map(([id, c]) => h('i', { class: known ? kindOf(c) : 'unknown', 'data-tip': short(id) + '\n' + (known ? stateText(c) : T.unknownN) })),
     all.length > 60 ? h('small', {}, '+' + (all.length - 60)) : null);
 }
-const GAP = 100;
+// Écart entre deux points au-delà duquel la courbe s'interrompt : mesures de 30 s, ou moyennes de 5 minutes.
+const GAP = 100, WIDE = 700;
 /* Courbe d'une mesure en %. Petite : échelle fixe 0 à 100, pour comparer les machines. Grande : échelle ajustée. */
 function chart(series, name, big) {
   const area = svg('path', { class: 'area' }), line = svg('path', { class: 'line' });
@@ -174,14 +191,14 @@ function chart(series, name, big) {
   const dot = h('b', { class: 'dot' }), cursor = h('b', { class: 'cursor', hidden: true });
   const plot = h('div', { class: 'plot', tabindex: big ? 0 : null, role: 'img' }, svg('svg', { viewBox: '0 0 1000 100', preserveAspectRatio: 'none' }, ...grid, area, line), cursor, dot);
   const ys = h('div', { class: 'ys', 'aria-hidden': 'true' }), xs = h('div', { class: 'xs', 'aria-hidden': 'true' });
-  let points = [], from = 0, span = 1, max = 100, at = -1;
+  let points = [], from = 0, span = 1, max = 100, at = -1, stamp = clock;
   const x = t => (t - from) / span * 100, y = v => 100 - Math.min(v, max) / max * 100;
   const put = p => { dot.style.left = x(p[0]) + '%'; dot.style.top = y(p[1]) + '%'; };
   function show(i) {
     at = Math.max(0, Math.min(points.length - 1, i)); const p = points[at]; if (!p) return;
     const box = plot.getBoundingClientRect();
     put(p); cursor.hidden = false; cursor.style.left = x(p[0]) + '%';
-    tip(percent(p[1]) + '\n' + clock(p[0]), box.left + box.width * x(p[0]) / 100, box.top);
+    tip(percent(p[1]) + '\n' + stamp(p[0]), box.left + box.width * x(p[0]) / 100, box.top);
   }
   function hide() { at = -1; cursor.hidden = true; tip(); if (points.length) put(points.at(-1)); }
   if (big) {
@@ -193,14 +210,15 @@ function chart(series, name, big) {
     plot.addEventListener('focus', () => { if (plot.matches(':focus-visible')) show(points.length - 1); });
     plot.addEventListener('keydown', e => { const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (d) { e.preventDefault(); show(at + d); } });
   }
-  return { el: h('div', { class: 'chart ' + series + (big ? ' big' : '') }, big ? ys : null, plot, big ? xs : null), update(history, column) {
+  return { el: h('div', { class: 'chart ' + series + (big ? ' big' : '') }, big ? ys : null, plot, big ? xs : null), update(history, column, range = 0, fine = 0) {
     points = history.map(p => [p[0], p[column]]);
     const last = points.at(-1)?.[0] ?? 0;
-    span = Math.min(7200, Math.max(600, last - (points[0]?.[0] ?? 0))); from = last - span;
+    span = range > 7200 ? range : Math.min(7200, Math.max(600, last - (points[0]?.[0] ?? 0))); from = last - span; stamp = range > 7200 ? dated : clock;
+    const cut = (a, b) => b[0] - a[0] > (a[0] < fine ? WIDE : GAP);
     if (big) max = [10, 20, 50, 100].find(n => n >= Math.max(...points.map(p => p[1]), 0) * 1.1) || 100;
     let l = '', a = '', start = 0;
     points.forEach(([t, v], i) => {
-      const px = (x(t) * 10).toFixed(1), py = y(v).toFixed(1), fresh = !i || t - points[i - 1][0] > GAP, end = i === points.length - 1 || points[i + 1][0] - t > GAP;
+      const px = (x(t) * 10).toFixed(1), py = y(v).toFixed(1), fresh = !i || cut(points[i - 1], points[i]), end = i === points.length - 1 || cut(points[i], points[i + 1]);
       if (fresh) { start = px; a += 'M' + px + ' 100'; }
       l += (fresh ? 'M' : 'L') + px + ' ' + py; a += 'L' + px + ' ' + py; if (end) a += 'L' + px + ' 100L' + start + ' 100Z';
     });
@@ -208,7 +226,7 @@ function chart(series, name, big) {
     plot.setAttribute('aria-label', name + ' : ' + percent(points.at(-1)?.[1]));
     if (at >= 0) show(at); else if (points.length) put(points.at(-1));
     ys.replaceChildren(...[max, max / 2, 0].map(v => h('span', {}, v + ' %')));
-    xs.replaceChildren(h('span', {}, points.length ? clock(from) : ''), h('span', {}, T.now));
+    xs.replaceChildren(h('span', {}, points.length ? stamp(from) : ''), h('span', {}, points.length && big ? stamp(from + span / 2) : ''), h('span', {}, T.now));
   } };
 }
 /* Bulle d'aide, commune à toute la page */
@@ -320,8 +338,8 @@ const head = names => h('thead', {}, h('tr', {}, names.map(([n, c]) => h('th', {
 function eventList(some, withName) {
   const good = ['recovered', 'online', 'disk-ok'];
   return some.length ? some.slice(-60).reverse().map(e => {
-    const kind = good.includes(e.kind) ? 'good' : e.kind === 'restarted' ? 'wait' : 'bad', plain = !e.subject.includes('/');
-    return h('li', {}, h('span', { class: 'badge ' + kind }, icon(kind)), h('div', {},
+    const kind = good.includes(e.kind) ? 'good' : e.kind in T.verbs ? 'off' : e.kind === 'restarted' ? 'wait' : 'bad', mark = e.kind in T.verbs ? e.kind : kind, plain = !e.subject.includes('/');
+    return h('li', {}, h('span', { class: 'badge ' + kind }, icon(mark)), h('div', {},
       h('p', { class: plain ? 'plain' : null }, plain ? T.kinds[e.kind] || e.kind : [h('b', {}, short(e.subject)), ' ' + (T.kinds[e.kind] || e.kind)]),
       h('small', { title: moment(e.time) }, [withName ? e.name : null, T.ago(duration(Date.now() / 1000 - e.time)), plain ? T.causes[e.subject] || e.subject : null].filter(Boolean).join(' · '))));
   }) : [h('li', { class: 'soft' }, T.noevent)];
@@ -398,12 +416,21 @@ function row(m) {
 }
 
 /* Page d'une machine */
+let range = +localStorage.getItem('range') || 7200;
 function machineView(id) {
   const title = h('div', { class: 'heading' }), note = h('div'), facts = h('dl'), boxes = h('div'), feed = h('ul', { class: 'feed' }), disk = h('div', { class: 'disk' });
   const cpu = chart('cpu', T.processor, true), mem = chart('mem', T.mem, true), cpuNow = h('p', { class: 'number' }), memNow = h('p', { class: 'number' }), wait = h('p', { class: 'soft' }, T.drawing);
   const values = h('tbody'), table = h('details', { class: 'values', ontoggle: () => { shown = null; update(); } }, h('summary', {}, T.values), h('div', { class: 'scroll' }, h('table', {}, head([[T.time], [T.processor, 'num'], [T.mem, 'num']]), values)));
-  let shown = null;
+  let shown = null, averages = [], fetched = 0;
+  const ranges = h('div', { class: 'switch', role: 'group', 'aria-label': T.period }, Object.entries(T.ranges).map(([seconds, name]) => h('button', { 'data-range': seconds, onclick: () => { range = +seconds; localStorage.setItem('range', seconds); shown = null; update(); } }, name)));
+  const rights = h('div'), cpuMean = h('small'), memMean = h('small');
+  function curve(m) {
+    const fine = m.history[0]?.[0] ?? Infinity, now = Date.now() / 1000;
+    const old = averages.filter(p => p[0] > now - range && (range > 7200 || p[0] < fine));
+    return [range > 7200 ? [...old, ...m.history.slice(-1).filter(p => p[0] > (old.at(-1)?.[0] ?? 0))] : [...old, ...m.history], range > 7200 ? Infinity : fine];
+  }
   function update() {
+    if (Date.now() - fetched > 300000) { fetched = Date.now(); api('GET', 'machines/' + id + '/history').then(a => { averages = a; shown = null; if (view?.id === id && machines.has(id)) update(); }).catch(() => {}); }
     const m = machines.get(id), c = m.config, x = m.info.machine, metrics = m.info.metrics || {}, all = list(m);
     feed.replaceChildren(...eventList(events.filter(e => e.machine === id), false));
     facts.replaceChildren(...[[T.address, where(c)], [T.connected, m.link === 'online' ? duration(Date.now() / 1000 - m.since) : '–'],
@@ -414,20 +441,29 @@ function machineView(id) {
     title.replaceChildren(h('a', { href: '#', class: 'button quiet round', 'aria-label': T.back, title: T.back }, icon('back')), h('h1', {}, c.name), pill(health(m)));
     note.replaceChildren(...(m.link === 'offline' ? [h('p', { class: 'notice' }, reason(m) + '. ' + (x ? T.stale : ''))] : m.link === 'pending' ? [h('button', { class: 'main', onclick: () => trustDialog(m) }, T.authorize)] : m.detail ? [h('p', { class: 'notice' }, m.detail)] : []));
     const last = m.history.at(-1) || [];
-    cpuNow.textContent = percent(last[1]); memNow.textContent = percent(last[2]); cpu.update(m.history, 1); mem.update(m.history, 2); wait.hidden = m.history.length > 3;
-    if (table.open) values.replaceChildren(...m.history.slice().reverse().map(p => h('tr', {}, h('td', {}, clock(p[0])), h('td', { class: 'num' }, percent(p[1])), h('td', { class: 'num' }, percent(p[2])))));
+    const [points, fine] = curve(m), mean = i => points.length > 1 ? T.average(percent(points.reduce((s, p) => s + p[i], 0) / points.length)) : '';
+    cpuNow.textContent = percent(last[1]); memNow.textContent = percent(last[2]); cpuMean.textContent = mean(1); memMean.textContent = mean(2);
+    cpu.update(points, 1, range, fine); mem.update(points, 2, range, fine); wait.hidden = points.length > 3;
+    ranges.childNodes.forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.range === range)));
+    const live = m.link === 'online', logsOk = live && m.info.logs_allowed, actOk = live && m.info.actions_allowed;
+    rights.replaceChildren(...(x ? [h('dl', {}, [[T.rightLogs, m.info.logs_allowed], [T.rightActions, m.info.actions_allowed]].flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v ? T.yes : T.no)])), h('button', { class: 'remove', onclick: () => rightsDialog(machines.get(id)) }, T.change)] : [h('p', { class: 'soft' }, '–')]));
+    const focus = document.activeElement?.dataset?.key;
+    if (table.open) values.replaceChildren(...points.slice().reverse().map(p => h('tr', {}, h('td', {}, (range > 7200 ? dated : clock)(p[0])), h('td', { class: 'num' }, percent(p[1])), h('td', { class: 'num' }, percent(p[2])))));
     disk.replaceChildren(h('span', {}, T.disk), diskBar(x?.disk), h('b', {}, percent(x?.disk)));
     // Barres comparées au conteneur le plus gourmand.
     const most = key => Math.max(...all.map(([i]) => metrics[i]?.[key] || 0)), topCpu = Math.max(5, most('cpu')), topMem = Math.max(1, most('mem'));
-    boxes.replaceChildren(all.length ? h('div', { class: 'scroll' }, h('table', {}, head([[T.name], [T.state], [T.processor], [T.mem], [T.restarts, 'num'], [T.ports], [T.image]]), h('tbody', {}, all.map(([i, k]) => {
+    boxes.replaceChildren(all.length ? h('div', { class: 'scroll' }, h('table', {}, head([[T.name], [T.state], [T.processor], [T.mem], [T.restarts, 'num'], [T.ports], [T.image], ...(logsOk || actOk ? [[T.actionsCol]] : [])]), h('tbody', {}, all.map(([i, k]) => {
       const v = metrics[i], kind = kindOf(k);
       return h('tr', {}, h('td', {}, h('b', { title: i }, short(i))), h('td', {}, pill([kind, stateText(k)])),
         h('td', {}, v ? h('span', { class: 'measure' }, bar(v.cpu, topCpu), h('span', {}, percent(v.cpu))) : ''), h('td', {}, v ? h('span', { class: 'measure' }, bar(v.mem, topMem, 'mem'), h('span', {}, size(v.mem))) : ''),
-        h('td', { class: 'num' }, String(k.restarts ?? '')), h('td', { class: 'long' }, String(k.ports ?? '')), h('td', { class: 'long' }, String(k.image ?? ''))); })))) : h('p', { class: 'soft' }, m.info.protocol ? T.none : '–'));
+        h('td', { class: 'num' }, String(k.restarts ?? '')), h('td', { class: 'long' }, String(k.ports ?? '')), h('td', { class: 'long' }, String(k.image ?? '')), logsOk || actOk ? h('td', {}, h('div', { class: 'buttons' }, (logsOk ? ['logs'] : []).concat(actOk ? kind === 'off' ? ['start'] : ['restart', 'stop'] : []).map(name => {
+          const label = (T.verbs[name] || T.logs) + ' : ' + short(i);
+          return h('button', { class: 'round', 'data-key': name + i, 'data-tip': T.verbs[name] || T.logs, 'aria-label': label, onclick: () => name === 'logs' ? logsDialog(id, i) : act(id, i, name) }, icon(name)); }))) : null); })))) : h('p', { class: 'soft' }, m.info.protocol ? T.none : '–'));
+    if (focus) [...boxes.querySelectorAll('[data-key]')].find(b => b.dataset.key === focus)?.focus();
   }
   return { id, els: [title, note, h('div', { class: 'columns' }, h('div', { id: 'detail' },
-    h('div', { class: 'charts' }, panel(T.processor, cpuNow, cpu.el), panel(T.mem, memNow, mem.el)), wait, panel(T.containers, boxes), table),
-    h('div', {}, panel(T.about, facts, disk, h('button', { class: 'remove', onclick: () => removeDialog(machines.get(id)) }, T.remove)), panel(T.events, feed)))], update };
+    h('div', { class: 'tools' }, ranges), h('div', { class: 'charts' }, panel(T.processor, h('div', { class: 'headline' }, cpuNow, cpuMean), cpu.el), panel(T.mem, h('div', { class: 'headline' }, memNow, memMean), mem.el)), wait, panel(T.containers, boxes), table),
+    h('div', {}, panel(T.about, facts, disk, h('button', { class: 'remove', onclick: () => removeDialog(machines.get(id)) }, T.remove)), panel(T.rights, rights), panel(T.events, feed)))], update };
 }
 
 /* Fenêtres */
@@ -467,6 +503,57 @@ function trustDialog(m) {
       try { await api('POST', 'machines/' + c.id + '/trust', { fingerprint: c.fingerprint }); closeOf(e); } catch (x) { error.textContent = explain(x); }
       go.disabled = false; go.textContent = T.confirm;
     } }, T.confirm)));
+}
+function toast(text, bad) {
+  const e = h('div', { class: 'toast' + (bad ? ' bad' : ''), role: 'status' }, text);
+  document.querySelector('.toast')?.remove(); document.body.append(e); setTimeout(() => e.remove(), bad ? 9000 : 4000);
+}
+/* Lancer part tout de suite ; arrêter et relancer coupent un service, donc demandent confirmation. */
+function act(id, container, verb) {
+  const name = short(container), run = () => api('POST', 'machines/' + id + '/action', { action: verb, container });
+  if (verb === 'start') { toast(T.working); return run().then(() => toast(T.asked.start(name)), x => toast(explain(x), true)); }
+  const error = h('p', { class: 'error', role: 'alert' });
+  dialog(T.sure[verb](name), h('p', {}, T.sureText[verb]), h('p', { class: 'soft' }, machines.get(id).config.name), error,
+    h('div', { class: 'actions' }, h('button', { onclick: closeOf }, T.cancel), h('button', { class: 'main', onclick: async e => {
+      const go = e.target; go.disabled = true; go.textContent = T.working; error.textContent = '';
+      try { await run(); closeOf(e); toast(T.asked[verb](name)); } catch (x) { error.textContent = explain(x); go.disabled = false; go.textContent = T.verbs[verb]; }
+    } }, T.verbs[verb])));
+}
+function logsDialog(id, container) {
+  let lines = [];
+  const text = h('pre', { class: 'logs', tabindex: 0 }), search = h('input', { type: 'search', placeholder: T.search, 'aria-label': T.search, oninput: () => show() }), again = h('button', { onclick: () => load() }, icon('restart'), T.refresh);
+  const show = () => {
+    const words = search.value.toLowerCase(), found = lines.filter(l => l.toLowerCase().includes(words));
+    text.textContent = found.join('\n') || T.nologs; text.scrollTop = text.scrollHeight;
+  };
+  async function load() {
+    again.disabled = true; if (!lines.length) text.textContent = T.loading;
+    try { lines = (await api('GET', 'machines/' + id + '/logs/' + container)).lines.map(String); show(); } catch (x) { text.textContent = explain(x); }
+    again.disabled = false;
+  }
+  dialog(short(container) + ' · ' + machines.get(id).config.name, h('div', { class: 'tools' }, search, again), text, h('div', { class: 'actions' }, h('button', { onclick: closeOf }, T.close))).classList.add('wide');
+  load();
+}
+function rightsDialog(m) {
+  const c = m.config, error = h('p', { class: 'error', role: 'alert' });
+  if (m.info.actions_allowed === undefined) return dialog(T.rights, h('p', {}, T.old), h('div', { class: 'actions' }, h('button', { onclick: closeOf }, T.close)));
+  const box = (label, on) => { const input = h('input', { type: 'checkbox', checked: on === true, onchange: () => show() }); return [input, h('label', { class: 'check' }, input, label)]; };
+  const [logs, logsLine] = box(T.rightLogs, m.info.logs_allowed), [actions, actionsLine] = box(T.rightActions, m.info.actions_allowed), place = h('div');
+  const show = () => place.replaceChildren(...command("sed -i '/podcontrol-supervisor-" + c.id + '$/s|podcontrol remote[^"]*"|podcontrol remote' + (logs.checked ? ' --logs' : '') + (actions.checked ? ' --actions' : '') + "\"|' ~/.ssh/authorized_keys"));
+  show();
+  dialog(T.rights + ' · ' + c.name, logsLine, h('p', { class: 'soft' }, T.logsWarn), actionsLine, h('p', {}, T.rightsText + ' ', h('b', {}, c.account), lang === 'fr' ? ' :' : ':'), place, error,
+    h('div', { class: 'actions' }, h('button', { onclick: closeOf }, T.cancel), h('button', { class: 'main', onclick: async e => {
+      const go = e.target, done = () => { const n = machines.get(c.id); return n?.link === 'online' && !!n.info.logs_allowed === logs.checked && !!n.info.actions_allowed === actions.checked; };
+      go.disabled = true; go.textContent = T.checking; error.textContent = '';
+      try {
+        await api('POST', 'machines/' + c.id + '/reconnect');
+        const moved = machines.get(c.id); moved.link = 'connecting';
+        for (let i = 0; i < 40 && !done() && !(i > 4 && machines.get(c.id)?.link === 'online'); i++) await new Promise(r => setTimeout(r, 500));
+        if (done()) { closeOf(e); return toast(T.saved); }
+        error.textContent = T.notyet;
+      } catch (x) { error.textContent = explain(x); }
+      go.disabled = false; go.textContent = T.check;
+    } }, T.check)));
 }
 function removeDialog(m) {
   const error = h('p', { class: 'error', role: 'alert' });

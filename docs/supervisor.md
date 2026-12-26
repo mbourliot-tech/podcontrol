@@ -2,8 +2,10 @@
 
 ![Supervisor, with example data](supervisor.en.png)
 
-`podcontrol-supervisor` shows several podcontrol machines in one web page, read-only. It runs on Windows and is meant
+`podcontrol-supervisor` shows several podcontrol machines in one web page. It runs on Windows and is meant
 to run on Linux too (it compiles there, but has not been tried yet).
+
+Download `podcontrol-supervisor.exe` from the [releases](https://github.com/mbourliot-tech/podcontrol/releases), or build it:
 
 ```
 cargo build --release -p podcontrol-supervisor
@@ -12,6 +14,8 @@ podcontrol-supervisor [--port N] [--data DIR] [--no-browser]
 
 The page opens at <http://127.0.0.1:8095/> and is only served to the computer the supervisor runs on. The first start
 asks you to choose a password.
+
+The program is not signed: Windows may show a warning the first time. `SHA256SUMS` in the release lets you check the file.
 
 ## On Windows
 
@@ -30,14 +34,22 @@ port is opened. The page gives the two commands to run on the machine:
 2. one to authorize the supervisor's key. There is one key per machine, restricted to
    [read-only commands](remote.md): no terminal, no logs, no action.
 
+## Logs and actions
+
+Reading logs and starting, stopping or restarting containers are off for each new machine. Under "Permissions", the page
+gives a command to run on the machine: it changes the line of the supervisor's key. The supervisor cannot give itself
+these rights. This needs podcontrol 0.2.0 or later on the machine.
+
+Stop and restart ask for a confirmation. Every action is kept in the events, here and on the machine.
+
 ## What it shows
 
 - what needs attention: failed containers, disk almost full (over 90 %), machines that are unreachable and why;
 - one card per machine, or a list: processor, memory, disk, and one block per container;
-- a page per machine: curves over about 2 hours, containers with their state, use, restarts, ports and image;
+- a page per machine: curves over 2 hours, 24 hours or 7 days, containers with their state, use, restarts, ports and image;
 - events, the last 500 of which are kept.
 
-Curves are kept in memory and start again when the supervisor restarts. Light and dark themes, French and English.
+Beyond 2 hours, curves show averages over 5 minutes. Light and dark themes, French and English.
 
 One SSH connection per machine stays open and only carries changes and measurements, compressed. After a cut, the
 supervisor tries again after 5 seconds, then less and less often, up to about every minute.
@@ -51,4 +63,5 @@ In `%LOCALAPPDATA%\podcontrol-supervisor` on Windows, `~/.local/state/podcontrol
 | `machines.json` | list of machines |
 | `keys/` | private SSH keys and known identities of the machines: keep it private |
 | `password` | Argon2 hash of the password. Delete it and restart to choose a new one |
-| `events.jsonl` | events |
+| `events.jsonl` | events and actions |
+| `history/` | 7 days of averages for each machine |

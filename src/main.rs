@@ -174,7 +174,7 @@ fn main() -> io::Result<()> {
         process::exit(1);
     }
     let args: Vec<String> = env::args().skip(1).collect();
-    if let Some("status" | "follow" | "logs" | "remote") = args.first().map(String::as_str) {
+    if let Some("status" | "follow" | "logs" | "start" | "stop" | "restart" | "remote") = args.first().map(String::as_str) {
         process::exit(remote::main(&args));
     }
     if args.first().is_some_and(|a| a == "collecte") {

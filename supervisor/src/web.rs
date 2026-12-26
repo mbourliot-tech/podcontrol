@@ -111,6 +111,10 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/machines", post(add))
         .route("/api/machines/{id}", delete(remove))
         .route("/api/machines/{id}/trust", post(trust))
+        .route("/api/machines/{id}/reconnect", post(reconnect))
+        .route("/api/machines/{id}/history", get(history))
+        .route("/api/machines/{id}/logs/{*container}", get(logs))
+        .route("/api/machines/{id}/action", post(action))
         .layer(middleware::from_fn_with_state(app.clone(), guard))
         .with_state(app)
 }
@@ -213,6 +217,26 @@ async fn add(State(app): Shared, Json(body): Json<Value>) -> Result<Json<Value>,
 async fn trust(State(app): Shared, Path(id): Path<String>, Json(body): Json<Value>) -> Result<Json<Value>, Failure> {
     let done = app.fleet.trust(&id, body["fingerprint"].as_str().unwrap_or_default()).await;
     done.map(|_| Json(json!({}))).map_err(|(code, detail)| failure(StatusCode::BAD_REQUEST, code, &detail))
+}
+
+async fn reconnect(State(app): Shared, Path(id): Path<String>) -> Result<Json<Value>, Failure> {
+    let done = app.fleet.reconnect(&id);
+    done.then(|| Json(json!({}))).ok_or_else(|| failure(StatusCode::NOT_FOUND, "failed", ""))
+}
+
+async fn history(State(app): Shared, Path(id): Path<String>) -> Result<Json<Value>, Failure> {
+    app.fleet.averages(&id).map(Json).ok_or_else(|| failure(StatusCode::NOT_FOUND, "failed", ""))
+}
+
+async fn logs(State(app): Shared, Path((id, container)): Path<(String, String)>) -> Result<Json<Value>, Failure> {
+    let logs = app.fleet.logs(&id, &container).await;
+    logs.map(Json).map_err(|(code, detail)| failure(StatusCode::BAD_REQUEST, &code, &detail))
+}
+
+async fn action(State(app): Shared, Path(id): Path<String>, Json(body): Json<Value>) -> Result<Json<Value>, Failure> {
+    let text = |key: &str| body[key].as_str().unwrap_or_default();
+    let done = app.fleet.act(&id, text("action"), text("container")).await;
+    done.map(|_| Json(json!({}))).map_err(|(code, detail)| failure(StatusCode::BAD_REQUEST, &code, &detail))
 }
 
 async fn remove(State(app): Shared, Path(id): Path<String>) -> Result<Json<Value>, Failure> {

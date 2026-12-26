@@ -1,0 +1,45 @@
+# Un tag v* fabrique les programmes et prépare une version en brouillon, à publier à la main.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            package: podcontrol
+            target: x86_64-unknown-linux-musl
+            file: podcontrol
+          - os: windows-latest
+            package: podcontrol-supervisor
+            target: x86_64-pc-windows-msvc
+            file: podcontrol-supervisor.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup target add ${{ matrix.target }}
+      - run: cargo test --release --locked -p ${{ matrix.package }} --target ${{ matrix.target }}
+      - run: cargo build --release --locked -p ${{ matrix.package }} --target ${{ matrix.target }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.package }}
+          path: target/${{ matrix.target }}/release/${{ matrix.file }}
+          if-no-files-found: error
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+      - run: sha256sum podcontrol podcontrol-supervisor.exe > SHA256SUMS
+      - run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "$GITHUB_REF_NAME" --generate-notes podcontrol podcontrol-supervisor.exe SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

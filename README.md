@@ -44,6 +44,11 @@ Interface terminal pour gérer des conteneurs Podman **rootless** avec des fichi
   administrateur le fait une fois : `sudo loginctl enable-linger COMPTE`
 - Un terminal en couleurs 24 bits avec les caractères braille, par exemple Windows Terminal
 
+## Téléchargement
+
+Les programmes prêts à l'emploi sont dans les [versions publiées](https://github.com/mbourliot-tech/podcontrol/releases) :
+`podcontrol` pour le serveur Linux x86_64, et `podcontrol-supervisor.exe` pour Windows.
+
 ## Compilation
 
 Il faut Rust 1.88 ou plus récent. Ces commandes produisent un binaire statique, y compris depuis Windows :
@@ -57,7 +62,7 @@ Tests unitaires : `cargo test`
 
 ## Installation
 
-Copier le binaire sur le serveur, dans le compte qui fait tourner les conteneurs :
+Copier le binaire (téléchargé, ou celui de la compilation comme ici) sur le serveur, dans le compte qui fait tourner les conteneurs :
 
 ```sh
 ssh COMPTE@SERVEUR "mkdir -p ~/.local/bin"
@@ -101,16 +106,17 @@ Connectez-vous directement avec ce compte : via `su`, la session systemd utilisa
 
 ## Commandes sans interface
 
-`podcontrol status`, `follow` et `logs NOM` donnent l'état du compte en JSON, en lecture seule, par exemple pour
-un superviseur connecté en SSH. Une clé SSH peut être limitée à ces commandes. Détails, en anglais :
+`podcontrol status`, `follow` et `logs NOM` donnent l'état du compte en JSON ; `start`, `stop` et `restart NOM` agissent
+sur un conteneur. C'est ce qu'utilise le superviseur, avec une clé SSH limitée à ces commandes. Détails, en anglais :
 [docs/remote.md](docs/remote.md).
 
 ## Superviseur
 
 ![Superviseur, avec des données fictives](docs/supervisor.png)
 
-`podcontrol-supervisor` montre plusieurs machines dans une page web, en lecture seule, à travers SSH. Il tourne sous
-Windows, dans une icône près de l'horloge, et prévient par une notification ; la version Linux reste à essayer. Détails, en anglais : [docs/supervisor.md](docs/supervisor.md).
+`podcontrol-supervisor` montre plusieurs machines dans une page web, à travers SSH, avec 7 jours de courbes. Il tourne
+sous Windows, dans une icône près de l'horloge, et prévient par une notification ; la version Linux reste à essayer.
+Il peut lire les logs, lancer, arrêter et relancer, seulement si la machine l'autorise. Détails, en anglais : [docs/supervisor.md](docs/supervisor.md).
 
 ## Où sont les fichiers
 

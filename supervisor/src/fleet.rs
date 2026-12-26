@@ -24,8 +24,16 @@ const MAX_EVENTS: usize = 500;
 /// Un conteneur qui redémarre en boucle n'est signalé qu'une fois pendant cette durée.
 const REPEAT: u64 = 600;
 const DISK_LIMIT: f64 = 90.0;
-/// Mesures gardées par machine : environ 2 heures.
+/// Mesures gardées telles quelles : environ 2 heures.
 const MAX_HISTORY: usize = 240;
+/// Au-delà, une moyenne toutes les 5 minutes, pendant 7 jours. Elles sont aussi écrites sur le disque.
+const STEP: u64 = 300;
+const MAX_AVERAGES: usize = 7 * 24 * 12;
+/// Une demande de logs ou une action. Un arrêt peut prendre plus de 10 s.
+const ANSWER: Duration = Duration::from_secs(90);
+
+/// (heure, cpu en %, mémoire en %).
+type Point = (u64, f64, f64);
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Config {
@@ -57,8 +65,12 @@ struct Machine {
     /// Derniers éléments reçus, gardés quand la machine devient injoignable.
     info: Map<String, Value>,
     containers: Map<String, Value>,
-    /// Mesures passées : (heure, cpu en %, mémoire en %).
-    history: VecDeque<(u64, f64, f64)>,
+    history: VecDeque<Point>,
+    averages: VecDeque<Point>,
+    /// Moyenne en cours : (tranche de 5 minutes, nombre, somme du cpu, somme de la mémoire).
+    current: (u64, u32, f64, f64),
+    /// Moyenne terminée, à écrire sur le disque.
+    finished: Option<Point>,
     /// Absence déjà signalée dans les événements.
     reported: bool,
     disk_full: bool,
@@ -77,6 +89,9 @@ impl Machine {
             info: Map::new(),
             containers: Map::new(),
             history: VecDeque::new(),
+            averages: VecDeque::new(),
+            current: (0, 0, 0.0, 0.0),
+            finished: None,
             reported: false,
             disk_full: false,
             restarted: HashMap::new(),
@@ -104,7 +119,7 @@ impl Machine {
     }
 
     /// Applique un message reçu et renvoie les événements (genre, conteneur) qu'il révèle.
-    fn receive(&mut self, message: Value) -> Vec<(&'static str, String)> {
+    fn receive(&mut self, message: Value, now: u64) -> Vec<(&'static str, String)> {
         let Value::Object(mut message) = message else { return Vec::new() };
         let mut events = Vec::new();
         match message.get("type").and_then(Value::as_str) {
@@ -113,7 +128,7 @@ impl Machine {
                     events = self.compare(&containers);
                     self.containers = containers;
                 }
-                self.info = message;
+                self.info = message.clone();
             }
             Some("change") => {
                 if let Some(Value::Object(changed)) = message.remove("changed") {
@@ -133,7 +148,9 @@ impl Machine {
             }
             _ => return events,
         }
-        self.remember();
+        if message.get("type").and_then(Value::as_str) != Some("change") {
+            self.remember(now);
+        }
         if let Some(disk) = self.info.get("machine").and_then(|m| m["disk"].as_f64()) {
             let full = disk > DISK_LIMIT;
             if full != self.disk_full {
@@ -144,18 +161,27 @@ impl Machine {
         events
     }
 
-    /// Ajoute la dernière mesure à l'historique, si elle est nouvelle.
-    fn remember(&mut self) {
-        let (Some(time), Some(machine)) = (self.info.get("time").and_then(Value::as_u64), self.info.get("machine")) else { return };
+    /// Ajoute la dernière mesure à l'historique, à l'heure du superviseur : les horloges des machines diffèrent.
+    fn remember(&mut self, now: u64) {
+        let Some(machine) = self.info.get("machine") else { return };
         let (cpu, used, total) = (machine["cpu"].as_f64(), machine["mem_used"].as_f64(), machine["mem_total"].as_f64());
         let (Some(cpu), Some(used), Some(total)) = (cpu, used, total) else { return };
-        if self.history.back().is_some_and(|last| last.0 >= time) {
-            return;
+        let round = |v: f64| (v * 10.0).round() / 10.0;
+        let mem = round(used / total.max(1.0) * 100.0);
+        self.info.insert("time".into(), now.into());
+        push(&mut self.history, (now, cpu, mem), MAX_HISTORY);
+
+        let (slot, count, cpus, mems) = self.current;
+        if slot != now / STEP {
+            if count > 0 {
+                let point = (slot * STEP + STEP / 2, round(cpus / count as f64), round(mems / count as f64));
+                push(&mut self.averages, point, MAX_AVERAGES);
+                self.finished = Some(point);
+            }
+            self.current = (now / STEP, 1, cpu, mem);
+        } else {
+            self.current = (slot, count + 1, cpus + cpu, mems + mem);
         }
-        if self.history.len() >= MAX_HISTORY {
-            self.history.pop_front();
-        }
-        self.history.push_back((time, cpu, (used / total.max(1.0) * 1000.0).round() / 10.0));
     }
 
     fn compare(&mut self, new: &Map<String, Value>) -> Vec<(&'static str, String)> {
@@ -177,6 +203,25 @@ impl Machine {
         }
         events
     }
+}
+
+fn push(points: &mut VecDeque<Point>, point: Point, max: usize) {
+    if points.len() >= max {
+        points.pop_front();
+    }
+    points.push_back(point);
+}
+
+fn write_points<'a>(points: impl IntoIterator<Item = &'a Point>) -> String {
+    points.into_iter().map(|(time, cpu, mem)| format!("{time},{cpu},{mem}\n")).collect()
+}
+
+fn read_points(text: &str, after: u64) -> VecDeque<Point> {
+    let parse = |line: &str| {
+        let mut f = line.split(',');
+        Some((f.next()?.parse().ok()?, f.next()?.parse().ok()?, f.next()?.parse().ok()?))
+    };
+    text.lines().filter_map(parse).filter(|p: &Point| p.0 > after).collect()
 }
 
 pub fn now() -> u64 {
@@ -206,9 +251,17 @@ impl Fleet {
         let short: String = events.iter().map(|e| format!("{e}\n")).collect();
         replace_file(data.join("events.jsonl"), &short).map_err(|e| format!("events.jsonl: {e}"))?;
 
+        let mut machines = BTreeMap::new();
+        for config in configs {
+            let mut machine = Machine::new(config);
+            let id = machine.config.id.clone();
+            let file = data.join("history").join(format!("{id}.csv"));
+            machine.averages = read_points(&fs::read_to_string(file).unwrap_or_default(), now().saturating_sub(7 * 86400));
+            machines.insert(id, machine);
+        }
         let fleet = Arc::new(Fleet {
             data,
-            machines: Mutex::new(configs.into_iter().map(|c| (c.id.clone(), Machine::new(c))).collect()),
+            machines: Mutex::new(machines),
             events: Mutex::new(events),
             news: broadcast::channel(1024).0,
             opening: Semaphore::new(20),
@@ -246,6 +299,22 @@ impl Fleet {
         };
         let online = machines.values().filter(|m| m.link == "online").count();
         (online, machines.len(), machines.values().map(problems).sum())
+    }
+
+    /// Moyennes de 5 minutes des 7 derniers jours.
+    pub fn averages(&self, id: &str) -> Option<Value> {
+        self.machines().get(id).map(|m| json!(m.averages))
+    }
+
+    /// Écrit une moyenne terminée. Le fichier est raccourci quand il devient deux fois trop long.
+    fn keep(&self, id: &str, point: Point) {
+        let file = self.data.join("history").join(format!("{id}.csv"));
+        if fs::metadata(&file).is_ok_and(|m| m.len() > 40 * MAX_AVERAGES as u64) {
+            let text = self.machines().get(id).map(|m| write_points(&m.averages));
+            let _ = text.map(|t| replace_file(file, &t));
+        } else if let Ok(mut file) = OpenOptions::new().append(true).create(true).open(file) {
+            let _ = file.write_all(write_points([&point]).as_bytes());
+        }
     }
 
     fn publish(&self, message: Value) {
@@ -358,7 +427,65 @@ impl Fleet {
         Ok(true)
     }
 
+    /// Rouvre la connexion, pour relire ce que la machine autorise.
+    pub fn reconnect(self: &Arc<Self>, id: &str) -> bool {
+        let old = self.update(id, |m| {
+            m.set_link("connecting", "", String::new());
+            m.task.take()
+        });
+        let Some(Some(old)) = old else { return false };
+        old.abort();
+        self.watch(id);
+        true
+    }
+
+    pub async fn logs(&self, id: &str, container: &str) -> Result<Value, (String, String)> {
+        self.ask(id, "logs", container).await
+    }
+
+    /// Lance, arrête ou relance un conteneur, et en garde une trace.
+    pub async fn act(&self, id: &str, verb: &str, container: &str) -> Result<(), (String, String)> {
+        if !["start", "stop", "restart"].contains(&verb) {
+            return Err(("failed".into(), String::new()));
+        }
+        let result = self.ask(id, verb, container).await;
+        let config = self.machines().get(id).map(|m| m.config.clone());
+        if let Some(config) = config {
+            self.record(&config, if result.is_ok() { verb } else { "action-failed" }, container);
+        }
+        result.map(|_| ())
+    }
+
+    /// Une demande sur un conteneur connu, dans sa propre connexion.
+    async fn ask(&self, id: &str, request: &str, container: &str) -> Result<Value, (String, String)> {
+        let failed = |code: &str, detail: String| (code.to_string(), detail);
+        let config = self.machines().get(id).filter(|m| m.config.trusted && m.containers.contains_key(container)).map(|m| m.config.clone());
+        // Le nom vient de la machine et repart vers elle : si sa clé n'était pas limitée, un shell le lirait.
+        let safe = container.chars().all(|c| c.is_ascii_alphanumeric() || "/_.-@".contains(c));
+        let config = config.filter(|_| safe).ok_or_else(|| failed("unknown-container", String::new()))?;
+        let mut child = ssh::connect(&self.data, &config.target(), "yes", &format!("podcontrol {request} {container}"))
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|e| failed("no-ssh", e.to_string()))?;
+        #[cfg(windows)]
+        ssh::die_with_us(&child);
+        let mut text = Vec::new();
+        let read = async {
+            if let Some(stdout) = child.stdout.take() {
+                let _ = stdout.take(MAX_MESSAGE).read_to_end(&mut text).await;
+            }
+        };
+        timeout(ANSWER, read).await.map_err(|_| failed("silent", String::new()))?;
+        let answer: Value = serde_json::from_slice(&text).map_err(|_| failed("unreachable", String::new()))?;
+        if answer["type"] == "error" {
+            let detail = answer["message"].as_str().unwrap_or_default().chars().take(300).collect();
+            return Err(failed(answer["code"].as_str().unwrap_or("failed"), detail));
+        }
+        Ok(answer)
+    }
+
     fn remove_keys(&self, id: &str) {
+        let _ = fs::remove_file(self.data.join("history").join(format!("{id}.csv")));
         for file in [id.to_string(), format!("{id}.pub"), format!("{id}.host")] {
             let _ = fs::remove_file(self.data.join("keys").join(file));
         }
@@ -444,9 +571,13 @@ impl Fleet {
             }
             let events = self.update(&config.id, |m| {
                 m.set_link("online", "", String::new());
-                m.receive(message)
+                (m.receive(message, now()), m.finished.take())
             });
-            for (kind, subject) in events.unwrap_or_default() {
+            let (events, finished) = events.unwrap_or_default();
+            if let Some(point) = finished {
+                self.keep(&config.id, point);
+            }
+            for (kind, subject) in events {
                 self.record(config, kind, &subject);
             }
         }
@@ -493,25 +624,29 @@ mod tests {
         let mut m = machine();
         let status = json!({"type": "status", "protocol": 1, "machine": {"disk": 50},
             "containers": {"quadlet/a": container(false, 0), "quadlet/b": container(true, 0)}});
-        assert_eq!(m.receive(status.clone()), vec![("failed", "quadlet/b".to_string())]);
+        assert_eq!(m.receive(status.clone(), 1), vec![("failed", "quadlet/b".to_string())]);
         // Le même état après une reconnexion ne répète rien.
-        assert!(m.receive(status).is_empty());
+        assert!(m.receive(status, 2).is_empty());
 
         let change = json!({"type": "change", "changed": {"quadlet/a": container(false, 1)}, "removed": ["quadlet/b"]});
-        assert_eq!(m.receive(change), vec![("restarted", "quadlet/a".to_string())]);
+        assert_eq!(m.receive(change, 3), vec![("restarted", "quadlet/a".to_string())]);
         assert_eq!(m.containers.keys().collect::<Vec<_>>(), ["quadlet/a"]);
         // Relance en boucle : signalée une seule fois.
-        assert!(m.receive(json!({"type": "change", "changed": {"quadlet/a": container(false, 2)}, "removed": []})).is_empty());
+        assert!(m.receive(json!({"type": "change", "changed": {"quadlet/a": container(false, 2)}, "removed": []}), 4).is_empty());
 
-        assert_eq!(m.receive(json!({"type": "metrics", "machine": {"disk": 95}})), vec![("disk-full", "95 %".to_string())]);
-        // Une mesure déjà connue n'est pas répétée dans l'historique.
-        for time in [100, 100, 130] {
-            m.receive(json!({"type": "metrics", "time": time, "machine": {"cpu": 5.0, "mem_used": 1, "mem_total": 4}}));
+        assert_eq!(m.receive(json!({"type": "metrics", "machine": {"disk": 95}}), 5), vec![("disk-full", "95 %".to_string())]);
+        // Trois mesures dans la même tranche de 5 minutes, puis une dans la suivante.
+        for (now, cpu) in [(600, 2.0), (630, 4.0), (660, 9.0), (900, 1.0)] {
+            m.receive(json!({"type": "metrics", "machine": {"cpu": cpu, "mem_used": 1, "mem_total": 4}}), now);
         }
-        assert_eq!(m.history, [(100, 5.0, 25.0), (130, 5.0, 25.0)]);
+        assert_eq!(m.history.len(), 4);
+        assert_eq!(m.averages, [(750, 5.0, 25.0)]);
+        assert_eq!(m.finished.take(), Some((750, 5.0, 25.0)));
+        assert_eq!(read_points(&write_points(&m.averages), 700), m.averages);
+        assert!(read_points("750,5,25\nabc\n", 800).is_empty());
 
-        assert!(m.receive(json!({"type": "future", "x": 1})).is_empty());
-        assert!(m.receive(json!([1, 2])).is_empty());
+        assert!(m.receive(json!({"type": "future", "x": 1}), 6).is_empty());
+        assert!(m.receive(json!([1, 2]), 7).is_empty());
     }
 
     #[test]

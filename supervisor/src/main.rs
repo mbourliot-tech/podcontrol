@@ -42,6 +42,7 @@ fn data_dir() -> Option<PathBuf> {
 
 fn create_private(dir: &Path) -> io::Result<()> {
     fs::create_dir_all(dir.join("keys"))?;
+    fs::create_dir_all(dir.join("history"))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

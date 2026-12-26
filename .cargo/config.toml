@@ -1,2 +1,6 @@
 [target.x86_64-unknown-linux-musl]
 linker = "rust-lld"
+
+# Un .exe qui marche sans installer les composants Visual C++.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

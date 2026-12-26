@@ -188,6 +188,17 @@ dialog::backdrop { background: #0b121a99; }
 dialog h2 { font-size: 19px; color: var(--ink); margin-bottom: 14px; }
 dialog h3 { font-size: 15px; margin: 18px 0 4px; }
 dialog p { margin-bottom: 10px; }
+dialog.wide { width: min(1200px, 96vw); }
+.logs { height: 60vh; overflow: auto; margin: 0; }
+.check { display: flex; align-items: center; gap: 10px; color: var(--ink); margin-bottom: 4px; font-size: 15px; }
+.check input { width: 18px; min-height: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+.toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 9; background: var(--ink); color: var(--surface); border-radius: 10px; padding: 11px 18px; max-width: 90vw; }
+.toast.bad { background: var(--bad); color: #fff; }
+.buttons { display: flex; gap: 6px; }
+.buttons button { width: 34px; min-height: 34px; }
+.headline { display: flex; align-items: baseline; gap: 10px; }
+.badge.off { background: var(--sunk); color: var(--soft); }
+#detail > .tools { margin-bottom: 14px; }
 .actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 14px; }
 .pair { display: grid; grid-template-columns: 1fr 110px; gap: 12px; }
 pre { background: var(--sunk); border-radius: 9px; padding: 10px 12px; margin: 0 0 8px; font: 13px/1.5 "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace; white-space: pre-wrap; overflow-wrap: anywhere; }

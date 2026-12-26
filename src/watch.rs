@@ -189,6 +189,13 @@ pub fn disk_used() -> Result<u32, String> {
     Ok(used.lines().last().and_then(|l| l.trim().trim_end_matches('%').parse().ok()).unwrap_or(0))
 }
 
+/// Ajoute une ligne aux événements de ce compte.
+pub fn record(message: &str) -> Result<(), String> {
+    fs::create_dir_all(state_dir()).map_err(|e| e.to_string())?;
+    let date = run("date", &[tr("+%d/%m %H:%M")])?;
+    append(state_dir().join("evenements.txt"), &format!("{}  {message}", date.trim()), 500)
+}
+
 /// Une mesure : lancée chaque minute par systemd.
 pub fn collect() -> Result<(), String> {
     let history = state_dir().join("historique");
