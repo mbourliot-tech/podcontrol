@@ -225,6 +225,11 @@ pub fn list() -> Result<Vec<Item>, String> {
     Ok(items)
 }
 
+/// Shell disponible dans un conteneur actif : bash si possible, sinon sh.
+pub fn shell(container: &str) -> Result<String, String> {
+    run("podman", &["exec", container, "sh", "-c", "command -v bash || echo sh"]).map(|s| s.trim().to_string())
+}
+
 /// verb : start, stop ou restart.
 pub fn action(item: &Item, verb: &str) -> Result<(), String> {
     match item.kind {

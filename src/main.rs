@@ -40,6 +40,7 @@ F7  r    relancer (applique les modifications)
 F8  l    logs en direct
 F9  d    supprimer
 F10 q    quitter
+    c    console dans le conteneur (exit pour revenir)
 
 Tab         conteneurs / volumes / réseaux / secrets
 P / M / N   trier par CPU / mémoire / nom
@@ -393,6 +394,7 @@ impl App {
             KeyCode::Char('s') => self.action(item, "start", "Lancement"),
             KeyCode::Char('x') => self.action(item, "stop", "Arrêt"),
             KeyCode::Char('r') => self.action(item, "restart", "Relance"),
+            KeyCode::Char('c') => self.console(&item, terminal),
             KeyCode::Char('l') | KeyCode::Enter => {
                 self.mode = Mode::Logs { item, text: "Chargement…".into(), up: 0, left: 0 };
                 self.refresh();
@@ -404,6 +406,29 @@ impl App {
             KeyCode::Char('e' | 't') => self.open(format!("{}.container", item.name), code, terminal),
             _ => {}
         }
+    }
+
+    /// Ouvre un shell dans le conteneur, à la place de l'interface.
+    fn console(&mut self, item: &Item, terminal: &mut DefaultTerminal) {
+        if !matches!(item.state.as_str(), "active" | "running") || item.container.is_empty() {
+            self.status = Err(format!("{} doit être actif pour ouvrir une console", item.name));
+            return;
+        }
+        let Ok(shell) = backend::shell(&item.container) else {
+            self.status = Err(format!("Aucun shell dans {} : son image n'en contient sans doute pas", item.name));
+            return;
+        };
+        // Sans touches de détachement, Ctrl+P garde son rôle habituel dans le shell.
+        let args = ["exec", "-it", "--detach-keys", "", &item.container, &shell];
+        let result = outside(terminal, || {
+            println!("Console de {} — tapez exit pour revenir à podcontrol", item.name);
+            process::Command::new("podman").args(args).status()
+        });
+        // Le code de sortie est celui de la dernière commande tapée : il ne signale pas une erreur ici.
+        self.status = match result {
+            Ok(_) => Ok(format!("Console de {} fermée", item.name)),
+            Err(e) => Err(format!("podman : {e}")),
+        };
     }
 
     fn key_resource(&mut self, code: KeyCode, resource: Resource, terminal: &mut DefaultTerminal) {
@@ -467,11 +492,9 @@ impl App {
             self.status = Err(e.to_string());
             return;
         }
-        ratatui::restore();
-        let exit = process::Command::new("sh")
-            .args(["-c", "${VISUAL:-${EDITOR:-nano}} \"$1\"", "sh", &path])
-            .status();
-        *terminal = ratatui::init();
+        let exit = outside(terminal, || {
+            process::Command::new("sh").args(["-c", "${VISUAL:-${EDITOR:-nano}} \"$1\"", "sh", &path]).status()
+        });
         let edited = fs::read_to_string(&path);
         let _ = fs::remove_file(&path);
         match (exit, edited) {
@@ -537,7 +560,11 @@ impl App {
         };
         let gap = if area.width >= 92 { "  " } else { "" };
         let spans = labels.iter().flat_map(|(key, label)| [key.fg(KEY).bold(), Span::from(*label), Span::from(gap)]);
-        frame.render_widget(Line::from_iter(spans), keys);
+        let mut line = Line::from_iter(spans);
+        if area.width >= 112 && self.tab == Type::Container && matches!(self.mode, Mode::List) {
+            line.extend(["c".fg(KEY).bold(), " Console".into()]);
+        }
+        frame.render_widget(line, keys);
 
         // Les fenêtres d'aide et de confirmation s'affichent par-dessus la liste.
         if matches!(self.mode, Mode::List | Mode::Help | Mode::ConfirmDelete(_) | Mode::ConfirmResource(_) | Mode::ConfirmData { .. }) {
@@ -641,7 +668,7 @@ impl App {
         };
         let mut block = frame_box("", LIST_BOX).title_bottom(status);
         for (ty, label) in TABS {
-            block = block.title(if ty == self.tab { label.fg(TITLE).bold().underlined() } else { label.fg(DIM) });
+            block = block.title(if ty == self.tab { format!(" {label} ").fg(BG).bg(LIST_BOX).bold() } else { label.fg(DIM) });
         }
         block
     }
@@ -681,8 +708,8 @@ impl App {
                 Cell::from(r.name.as_str().fg(TITLE).bold()),
                 Cell::from(state.fg(state_color)),
                 Cell::from(kind.fg(kind_color)),
-                Cell::from(info.as_str()),
-                Cell::from(r.used_by.join(", ")),
+                Cell::from(info.as_str().fg(MEM_TEXT)),
+                Cell::from(r.used_by.join(", ").fg(WARN)),
             ])
         });
         let info = match self.tab {
@@ -698,7 +725,7 @@ impl App {
             Constraint::Fill(1),
         ];
         let table = Table::new(rows, widths)
-            .header(Row::new(["NOM", "ÉTAT", "TYPE", info, "UTILISÉ PAR"]).style(Style::new().fg(TITLE).bold()))
+            .header(Row::new(["NOM", "ÉTAT", "TYPE", info, "UTILISÉ PAR"]).style(Style::new().fg(LIST_BOX).bold()))
             .row_highlight_style(SELECTED)
             .block(self.list_block());
         frame.render_stateful_widget(table, area, &mut self.resource_table);
@@ -769,7 +796,7 @@ impl App {
             row("État", state.to_string().fg(state_color).bold()),
             row("Depuis", item.status.clone().into()),
             row("Image", short_image(&item.image).to_string().fg(INFO)),
-            row("Ports", item.ports.replace("0.0.0.0:", "").into()),
+            row("Ports", item.ports.replace("0.0.0.0:", "").fg(INFO)),
             row("Cpu", item.cpu.map_or("-".fg(DIM), |c| format!("{c:.1}%").fg(color(&CPU, c / 100.0)).bold())),
         ];
         let left = (inner.height as usize).saturating_sub(lines.len());
@@ -801,16 +828,16 @@ impl App {
                 Cell::from(kind.fg(kind_color)),
                 Cell::from(graph(&i.cpu_history, 5, 1, &CPU).remove(0)),
                 right_cell(cpu).style(Style::new().fg(cpu_color)),
-                right_cell(dash(&i.mem)),
-                right_cell(dash(&i.pids)),
-                Cell::from(i.ports.replace("0.0.0.0:", "")),
+                right_cell(dash(&i.mem)).style(Style::new().fg(MEM_TEXT)),
+                right_cell(dash(&i.pids)).style(Style::new().fg(WARN)),
+                Cell::from(i.ports.replace("0.0.0.0:", "").fg(INFO)),
             ])
         });
         let sorted = |title: &str, sort: Sort, right: bool| {
             let active = self.sort == sort;
             let text = if active { format!("{title}▼") } else { title.to_string() };
             let cell = if right { right_cell(text) } else { Cell::from(text) };
-            if active { cell.style(Style::new().fg(KEY)) } else { cell }
+            if active { cell.style(Style::new().fg(WARN)) } else { cell }
         };
         let header = Row::new(vec![
             sorted("NOM", Sort::Name, false),
@@ -833,11 +860,19 @@ impl App {
             Constraint::Fill(1),
         ];
         let table = Table::new(rows, widths)
-            .header(header.style(Style::new().fg(TITLE).bold()))
+            .header(header.style(Style::new().fg(LIST_BOX).bold()))
             .row_highlight_style(SELECTED)
             .block(block);
         frame.render_stateful_widget(table, area, &mut self.table);
     }
+}
+
+/// Rend le terminal à un autre programme, puis réaffiche l'interface.
+fn outside<T>(terminal: &mut DefaultTerminal, work: impl FnOnce() -> T) -> T {
+    ratatui::restore();
+    let result = work();
+    *terminal = ratatui::init();
+    result
 }
 
 fn saved_hint(ty: Type, new: bool) -> &'static str {

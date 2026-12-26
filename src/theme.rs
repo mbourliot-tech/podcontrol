@@ -4,26 +4,28 @@ use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType};
 
-pub const FG: Color = Color::Rgb(0xcc, 0xcc, 0xcc);
-pub const BG: Color = Color::Rgb(0x12, 0x12, 0x14);
-pub const TITLE: Color = Color::Rgb(0xee, 0xee, 0xee);
-pub const DIM: Color = Color::Rgb(0x70, 0x70, 0x70);
-pub const OFF: Color = Color::Rgb(0x38, 0x38, 0x38);
-pub const KEY: Color = Color::Rgb(0xe8, 0x5c, 0x5c);
-pub const INFO: Color = Color::Rgb(0x5f, 0xb3, 0xe8);
-pub const OK: Color = Color::Rgb(0x5f, 0xd7, 0x87);
-pub const WARN: Color = Color::Rgb(0xe5, 0xc0, 0x5c);
-pub const BAD: Color = Color::Rgb(0xff, 0x5f, 0x5f);
-pub const SELECTED: Style = Style::new().fg(TITLE).bg(Color::Rgb(0x6a, 0x2f, 0x2f));
+pub const FG: Color = Color::Rgb(0xf2, 0xf2, 0xf2);
+pub const BG: Color = Color::Rgb(0x05, 0x05, 0x08);
+pub const TITLE: Color = Color::Rgb(0xff, 0xff, 0xff);
+pub const DIM: Color = Color::Rgb(0x9a, 0xa0, 0xaa);
+pub const OFF: Color = Color::Rgb(0x3c, 0x40, 0x4a);
+pub const KEY: Color = Color::Rgb(0xe0, 0x52, 0x3a);
+pub const INFO: Color = Color::Rgb(0x00, 0xd7, 0xff);
+pub const OK: Color = Color::Rgb(0x00, 0xff, 0x87);
+pub const WARN: Color = Color::Rgb(0xff, 0xd7, 0x00);
+pub const BAD: Color = Color::Rgb(0xe0, 0x40, 0x2e);
+/// Fond seul : les couleurs du texte restent visibles sur la ligne choisie.
+pub const SELECTED: Style = Style::new().bg(Color::Rgb(0x1f, 0x3a, 0x8a));
 
-pub const CPU_BOX: Color = Color::Rgb(0x5f, 0x9a, 0x6c);
-pub const MEM_BOX: Color = Color::Rgb(0xa8, 0xa0, 0x55);
-pub const DETAIL_BOX: Color = Color::Rgb(0x7d, 0x76, 0xc8);
-pub const LIST_BOX: Color = Color::Rgb(0xb5, 0x60, 0x60);
+pub const MEM_TEXT: Color = Color::Rgb(0xd7, 0x8c, 0xff);
+pub const CPU_BOX: Color = Color::Rgb(0x00, 0xe6, 0x76);
+pub const MEM_BOX: Color = Color::Rgb(0xff, 0xc4, 0x00);
+pub const DETAIL_BOX: Color = Color::Rgb(0xa6, 0x6b, 0xff);
+pub const LIST_BOX: Color = Color::Rgb(0xcc, 0x3b, 0x2b);
 
 type Gradient = [(u8, u8, u8); 3];
-pub const CPU: Gradient = [(0x50, 0xd0, 0x8c), (0xe0, 0xc8, 0x5c), (0xf0, 0x4c, 0x4c)];
-pub const MEM: Gradient = [(0x5c, 0x9c, 0xf0), (0xb0, 0x70, 0xe8), (0xff, 0x47, 0x8c)];
+pub const CPU: Gradient = [(0x00, 0xff, 0x87), (0xff, 0xe6, 0x00), (0xe0, 0x40, 0x2e)];
+pub const MEM: Gradient = [(0x00, 0xc8, 0xff), (0xb0, 0x40, 0xff), (0xe0, 0x40, 0x2e)];
 
 /// Couleur du dégradé pour un taux de 0 à 1.
 pub fn color(gradient: &Gradient, ratio: f64) -> Color {
@@ -99,7 +101,7 @@ mod tests {
 
     #[test]
     fn gradient_ends() {
-        assert_eq!(color(&CPU, 0.0), Color::Rgb(0x50, 0xd0, 0x8c));
-        assert_eq!(color(&CPU, 2.0), Color::Rgb(0xf0, 0x4c, 0x4c));
+        assert_eq!(color(&CPU, 0.0), Color::Rgb(0x00, 0xff, 0x87));
+        assert_eq!(color(&CPU, 2.0), Color::Rgb(0xe0, 0x40, 0x2e));
     }
 }
