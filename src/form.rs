@@ -26,6 +26,7 @@ const CONTAINER: &[Field] = &[
     field("Container", "PublishPort", "Port hôte:conteneur", true, ""),
     field("Container", "Volume", "Volume", true, ""),
     field("Container", "Environment", "Variable NOM=valeur", true, ""),
+    field("Container", "Secret", "Secret", true, ""),
     field("Container", "Network", "Réseau", true, ""),
     field("Container", "Exec", "Commande", false, ""),
     field("Service", "Restart", "Redémarrage", false, "on-failure"),
@@ -52,11 +53,18 @@ const NETWORK: &[Field] = &[
     field("Network", "IPv6", "IPv6 (true)", false, ""),
 ];
 
+const SECRET: &[Field] = &[
+    field("", "", "Nom", false, ""),
+    field("", "", "Valeur", false, ""),
+    field("", "", "Valeur, à nouveau", false, ""),
+];
+
 fn fields(ty: Type) -> &'static [Field] {
     match ty {
         Type::Container => CONTAINER,
         Type::Volume => VOLUME,
         Type::Network => NETWORK,
+        Type::Secret => SECRET,
     }
 }
 
@@ -65,7 +73,7 @@ pub struct Row {
     pub text: String,
 }
 
-/// Liste des volumes ou réseaux existants, ouverte avec F3.
+/// Liste des volumes, réseaux ou secrets existants, ouverte avec F3.
 pub struct Picker {
     pub options: Vec<String>,
     pub selected: usize,
@@ -91,10 +99,39 @@ impl Form {
             Type::Container => "[Unit]\n\n[Container]\n\n[Service]\nTimeoutStartSec=900\n\n[Install]\n",
             Type::Volume => "[Unit]\n\n[Volume]\n",
             Type::Network => "[Unit]\n\n[Network]\n",
+            Type::Secret => "",
         };
         let fields = fields(ty);
         let rows = fields.iter().enumerate().map(|(field, f)| Row { field, text: f.default.into() }).collect();
         Form { ty, fields, file: None, picker: None, base: Unit::parse(base), rows, selected: 0, cursor: 0, error: None }
+    }
+
+    /// Nouvelle valeur pour un secret existant.
+    pub fn replace_secret(name: &str) -> Self {
+        let mut form = Form::create(Type::Secret);
+        form.file = Some(name.into());
+        form.rows.remove(0);
+        form
+    }
+
+    /// Les valeurs de secret ne sont jamais affichées.
+    pub fn is_masked(&self, row: &Row) -> bool {
+        self.ty == Type::Secret && row.field > 0
+    }
+
+    fn save_secret(&self) -> Result<String, String> {
+        // La valeur est prise telle quelle : un espace peut en faire partie.
+        let text = |field: usize| self.rows.iter().find(|r| r.field == field).map_or("", |r| r.text.as_str());
+        let name = self.file.as_deref().unwrap_or(text(0).trim());
+        backend::check_name(name)?;
+        if text(1).is_empty() {
+            return Err("La valeur est vide".into());
+        }
+        if text(1) != text(2) {
+            return Err("Les deux valeurs sont différentes".into());
+        }
+        backend::save_secret(name, text(1), self.file.is_some())?;
+        Ok(name.into())
     }
 
     pub fn edit(file: &str, text: &str) -> Self {
@@ -116,6 +153,9 @@ impl Form {
     }
 
     pub fn save(&mut self) -> Result<String, String> {
+        if self.ty == Type::Secret {
+            return self.save_secret();
+        }
         let value = |field: usize| -> Vec<String> {
             self.rows.iter().filter(|r| r.field == field).map(|r| r.text.trim().to_string()).filter(|t| !t.is_empty()).collect()
         };
@@ -144,6 +184,7 @@ impl Form {
         match (self.ty, self.fields[self.rows[self.selected].field].key) {
             (Type::Container, "Volume") => Some(Type::Volume),
             (Type::Container, "Network") => Some(Type::Network),
+            (Type::Container, "Secret") => Some(Type::Secret),
             _ => None,
         }
     }
@@ -157,11 +198,14 @@ impl Form {
             KeyCode::Enter => {
                 if let Some(choice) = picker.options.get(picker.selected) {
                     let row = &mut self.rows[self.selected];
-                    row.text = if self.fields[row.field].key == "Volume" {
-                        // Garde le chemin déjà saisi : « ancien:/data » devient « nouveau:/data ».
-                        format!("{choice}:{}", row.text.split_once(':').map_or("/", |(_, path)| path))
-                    } else {
-                        choice.clone()
+                    // Garde ce qui suit déjà le nom : « ancien:/data » devient « nouveau:/data ».
+                    row.text = match self.fields[row.field].key {
+                        "Volume" => format!("{choice}:{}", row.text.split_once(':').map_or("/", |(_, path)| path)),
+                        "Secret" => match row.text.split_once(',') {
+                            Some((_, options)) => format!("{choice},{options}"),
+                            None => format!("{choice},type=env,target={}", env_name(choice)),
+                        },
+                        _ => choice.clone(),
                     };
                 }
                 self.picker = None;
@@ -178,7 +222,7 @@ impl Form {
         if let (KeyCode::F(3), Some(ty)) = (key.code, self.pickable()) {
             match resources::choices(ty) {
                 Ok(options) if options.is_empty() => {
-                    self.error = Some("Aucun volume : créez-en un dans l'onglet Volumes".into());
+                    self.error = Some("Rien à choisir : créez-en un d'abord dans son onglet (Tab)".into());
                 }
                 Ok(options) => self.picker = Some(Picker { options, selected: 0 }),
                 Err(e) => self.error = Some(e),
@@ -224,4 +268,9 @@ impl Form {
         let at = self.byte_pos();
         self.rows[self.selected].text.remove(at);
     }
+}
+
+/// « db-pass » devient « DB_PASS ».
+fn env_name(name: &str) -> String {
+    name.to_uppercase().replace(['-', '.'], "_")
 }

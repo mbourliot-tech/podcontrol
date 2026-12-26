@@ -1,4 +1,4 @@
-//! Volumes et réseaux : fichiers Quadlet et objets existants chez Podman.
+//! Volumes, réseaux et secrets : fichiers Quadlet et objets existants chez Podman.
 
 use crate::backend::{Type, read_units, reload, remove_unit, run};
 use crate::quadlet::Unit;
@@ -14,7 +14,7 @@ pub struct Resource {
     /// Quadlet ne crée l'objet qu'au premier lancement d'un conteneur qui l'utilise.
     pub exists: bool,
     pub driver: String,
-    /// Dossier du volume ou sous-réseau.
+    /// Dossier du volume, sous-réseau, ou date de modification du secret.
     pub info: String,
     pub used_by: Vec<String>,
 }
@@ -30,6 +30,8 @@ struct Container {
     label: String,
     volumes: String,
     networks: String,
+    /// Commande de création en JSON : Podman n'indique pas ailleurs les secrets passés en variable.
+    command: String,
 }
 
 fn containers() -> Result<Vec<Container>, String> {
@@ -37,7 +39,7 @@ fn containers() -> Result<Vec<Container>, String> {
     if ids.trim().is_empty() {
         return Ok(Vec::new());
     }
-    let format = "{{.Name}}\t{{index .Config.Labels \"PODMAN_SYSTEMD_UNIT\"}}\t{{range .Mounts}}{{.Name}} {{end}}\t{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}";
+    let format = "{{.Name}}\t{{index .Config.Labels \"PODMAN_SYSTEMD_UNIT\"}}\t{{range .Mounts}}{{.Name}} {{end}}\t{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}\t{{json .Config.CreateCommand}}";
     let mut args = vec!["container", "inspect", "--format", format];
     args.extend(ids.split_whitespace());
     let out = run("podman", &args)?;
@@ -45,9 +47,14 @@ fn containers() -> Result<Vec<Container>, String> {
         .lines()
         .filter_map(|line| {
             let f: Vec<&str> = line.split('\t').collect();
-            let [name, unit, volumes, networks] = f[..] else { return None };
+            let [name, unit, volumes, networks, command] = f[..] else { return None };
             let label = unit.strip_suffix(".service").unwrap_or(name);
-            Some(Container { label: label.into(), volumes: volumes.into(), networks: networks.into() })
+            Some(Container {
+                label: label.into(),
+                volumes: volumes.into(),
+                networks: networks.into(),
+                command: command.into(),
+            })
         })
         .collect())
 }
@@ -62,9 +69,25 @@ fn refers(text: &str, target: &str) -> bool {
     })
 }
 
+/// Le fichier utilise-t-il ce secret ? (Secret=nom,type=env,target=X)
+fn uses_secret(text: &str, name: &str) -> bool {
+    let unit = Unit::parse(text);
+    ["Container", "Build"]
+        .iter()
+        .flat_map(|section| unit.get(section, "Secret"))
+        .any(|value| value.split(',').next() == Some(name))
+}
+
+fn command_uses_secret(json: &str, name: &str) -> bool {
+    ["\"--secret\",\"", "\"--secret="].iter().any(|option| {
+        json.split(option).skip(1).any(|rest| rest.split(['"', ',']).next() == Some(name))
+    })
+}
+
 pub fn list(ty: Type) -> Result<Vec<Resource>, String> {
     let (command, format, section, name_key) = match ty {
         Type::Network => ("network", "{{.Name}}\t{{.Driver}}\t{{range .Subnets}}{{.Subnet}} {{end}}", "Network", "NetworkName"),
+        Type::Secret => ("secret", "{{.Name}}\t{{.Driver}}\t{{.UpdatedAt}}", "", ""),
         _ => ("volume", "{{.Name}}\t{{.Driver}}\t{{.Mountpoint}}", "Volume", "VolumeName"),
     };
     let units = read_units();
@@ -114,14 +137,21 @@ pub fn list(ty: Type) -> Result<Vec<Resource>, String> {
         let mut users: Vec<String> = units
             .iter()
             .filter(|(file, text)| {
+                if ty == Type::Secret {
+                    return uses_secret(text, &r.real);
+                }
                 Some(file) != r.file.as_ref()
                     && (refers(text, &r.real) || r.file.as_ref().is_some_and(|f| refers(text, f)))
             })
             .map(|(file, _)| file.strip_suffix(".container").unwrap_or(file).to_string())
             .collect();
         for c in &containers {
-            let names = if ty == Type::Network { &c.networks } else { &c.volumes };
-            if names.split(' ').any(|n| n == r.real) && !users.contains(&c.label) {
+            let used = match ty {
+                Type::Network => c.networks.split(' ').any(|n| n == r.real),
+                Type::Secret => command_uses_secret(&c.command, &r.real),
+                _ => c.volumes.split(' ').any(|n| n == r.real),
+            };
+            if used && !users.contains(&c.label) {
                 users.push(c.label.clone());
             }
         }
@@ -139,7 +169,8 @@ pub fn choices(ty: Type) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
-/// Supprime le fichier Quadlet, et l'objet Podman pour un réseau ou si erase_data est vrai.
+/// Supprime le fichier Quadlet et l'objet Podman ; pour un volume, l'objet seulement si
+/// erase_data est vrai.
 pub fn delete(target: &Resource, erase_data: bool) -> Result<String, String> {
     // État relu maintenant : arrêter le service d'un élément utilisé arrêterait ses conteneurs.
     let r = list(target.ty)?
@@ -149,7 +180,7 @@ pub fn delete(target: &Resource, erase_data: bool) -> Result<String, String> {
     if !r.used_by.is_empty() {
         return Err(format!("{} est utilisé par {}", r.name, r.used_by.join(", ")));
     }
-    if r.exists && (erase_data || r.ty == Type::Network) {
+    if r.exists && (erase_data || r.ty != Type::Volume) {
         run("podman", &[r.ty.ext(), "rm", &r.real])?;
     }
     if let Some(file) = &r.file {
@@ -171,7 +202,21 @@ pub fn delete(target: &Resource, erase_data: bool) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::refers;
+    use super::{command_uses_secret, refers, uses_secret};
+
+    #[test]
+    fn finds_secrets_in_create_command() {
+        let json = r#"["podman","run","--secret","db,type=env","--secret=cert","-e","X=non","img"]"#;
+        assert!(command_uses_secret(json, "db") && command_uses_secret(json, "cert"));
+        assert!(!command_uses_secret(json, "d") && !command_uses_secret(json, "non"));
+    }
+
+    #[test]
+    fn finds_secrets_by_exact_name() {
+        let text = "[Container]\nSecret=db,type=env,target=DB\nSecret=cert\nEnvironment=X=autre\n";
+        assert!(uses_secret(text, "db") && uses_secret(text, "cert"));
+        assert!(!uses_secret(text, "d") && !uses_secret(text, "autre") && !uses_secret(text, "env"));
+    }
 
     #[test]
     fn finds_exact_references_only() {

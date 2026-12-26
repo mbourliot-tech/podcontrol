@@ -22,6 +22,13 @@ use theme::*;
 
 const REFRESH: Duration = Duration::from_secs(2);
 
+const TABS: [(Type, &str); 4] = [
+    (Type::Container, "conteneurs"),
+    (Type::Volume, "volumes"),
+    (Type::Network, "réseaux"),
+    (Type::Secret, "secrets"),
+];
+
 const HELP: &str = "\
 F1  h    cette aide
 F2  n    créer un conteneur (formulaire)
@@ -34,7 +41,7 @@ F8  l    logs en direct
 F9  d    supprimer
 F10 q    quitter
 
-Tab         conteneurs / volumes / réseaux
+Tab         conteneurs / volumes / réseaux / secrets
 P / M / N   trier par CPU / mémoire / nom
 
 CPU% : 100 % correspond à un cœur entier.
@@ -76,7 +83,7 @@ struct App {
     items: Vec<Item>,
     table: TableState,
     tab: Type,
-    /// Volumes ou réseaux, selon l'onglet.
+    /// Volumes, réseaux ou secrets, selon l'onglet.
     resources: Vec<Resource>,
     resource_table: TableState,
     sort: Sort,
@@ -339,11 +346,9 @@ impl App {
         match code {
             KeyCode::Char('h') => self.mode = Mode::Help,
             KeyCode::Tab | KeyCode::BackTab => {
-                self.tab = match (self.tab, code) {
-                    (Type::Container, KeyCode::Tab) | (Type::Network, KeyCode::BackTab) => Type::Volume,
-                    (Type::Volume, KeyCode::Tab) | (Type::Container, _) => Type::Network,
-                    _ => Type::Container,
-                };
+                let step = if code == KeyCode::Tab { 1 } else { TABS.len() - 1 };
+                let current = TABS.iter().position(|(ty, _)| *ty == self.tab).unwrap_or(0);
+                self.tab = TABS[(current + step) % TABS.len()].0;
                 self.resources.clear();
                 self.resource_table = TableState::default();
                 self.refresh();
@@ -405,6 +410,9 @@ impl App {
         let name = &resource.name;
         match (code, &resource.file) {
             (KeyCode::Char('e' | 't'), Some(file)) => self.open(file.clone(), code, terminal),
+            (KeyCode::Char('e'), _) if resource.ty == Type::Secret => {
+                self.mode = Mode::Form(Form::replace_secret(name));
+            }
             (KeyCode::Char('e' | 't'), None) => {
                 self.status = Err(format!("{name} n'a pas de fichier Quadlet : pas d'édition ici"));
             }
@@ -486,6 +494,14 @@ impl App {
         frame.buffer_mut().set_style(area, Style::new().fg(FG).bg(BG));
         let [body, keys] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(area);
         let labels: &[(&str, &str)] = match &self.mode {
+            Mode::List if self.tab == Type::Secret => &[
+                ("F1", "Aide"),
+                ("F2", "Créer"),
+                ("F3", "Remplacer"),
+                ("F9", "Suppr."),
+                ("Tab", " Onglet"),
+                ("F10", "Quitter"),
+            ],
             Mode::List if self.tab != Type::Container => &[
                 ("F1", "Aide"),
                 ("F2", "Créer"),
@@ -550,6 +566,7 @@ impl App {
                         "Supprimer {file} ?\n\no : le fichier seulement, les données restent dans {}.\nD : le fichier et les données.",
                         r.real
                     ),
+                    Type::Secret => format!("Supprimer définitivement le secret {file} ?\n\nSa valeur sera perdue."),
                     _ => format!("Supprimer définitivement {file} ?"),
                 };
                 popup(frame, body, text);
@@ -576,6 +593,7 @@ impl App {
                     Type::Container => "nouveau conteneur".into(),
                     Type::Volume => "nouveau volume".into(),
                     Type::Network => "nouveau réseau".into(),
+                    Type::Secret => "nouveau secret".into(),
                 });
                 let block = frame_box(&title, CPU_BOX);
                 let inner = block.inner(body);
@@ -622,7 +640,7 @@ impl App {
             Err(e) => e.replace('\n', " | ").fg(BAD),
         };
         let mut block = frame_box("", LIST_BOX).title_bottom(status);
-        for (ty, label) in [(Type::Container, "conteneurs"), (Type::Volume, "volumes"), (Type::Network, "réseaux")] {
+        for (ty, label) in TABS {
             block = block.title(if ty == self.tab { label.fg(TITLE).bold().underlined() } else { label.fg(DIM) });
         }
         block
@@ -633,7 +651,11 @@ impl App {
             return frame.render_widget(frame_box("détail", DETAIL_BOX), area);
         };
         let row = |label: &str, value: &str| Line::from(vec![format!("{label:<8}").fg(DIM), value.to_string().into()]);
-        let info = if r.ty == Type::Network { "Réseau" } else { "Dossier" };
+        let info = match r.ty {
+            Type::Network => "Réseau",
+            Type::Secret => "Modifié",
+            _ => "Dossier",
+        };
         let used = if r.used_by.is_empty() { "personne".into() } else { r.used_by.join(", ") };
         let lines = vec![
             row("Fichier", r.file.as_deref().unwrap_or("aucun")),
@@ -649,8 +671,12 @@ impl App {
     fn draw_resources(&mut self, frame: &mut Frame, area: Rect) {
         let rows = self.resources.iter().map(|r| {
             let (state, state_color) = if r.exists { ("créé", OK) } else { ("pas encore", DIM) };
-            let (kind, kind_color) = if r.file.is_some() { ("quadlet", INFO) } else { ("manuel", DIM) };
-            let info = if r.ty == Type::Network { &r.info } else { &r.real };
+            let (kind, kind_color) = match (&r.file, r.ty) {
+                (Some(_), _) => ("quadlet", INFO),
+                (None, Type::Secret) => ("podman", DIM),
+                (None, _) => ("manuel", DIM),
+            };
+            let info = if r.ty == Type::Volume { &r.real } else { &r.info };
             Row::new(vec![
                 Cell::from(r.name.as_str().fg(TITLE).bold()),
                 Cell::from(state.fg(state_color)),
@@ -659,7 +685,11 @@ impl App {
                 Cell::from(r.used_by.join(", ")),
             ])
         });
-        let info = if self.tab == Type::Network { "SOUS-RÉSEAU" } else { "NOM PODMAN" };
+        let info = match self.tab {
+            Type::Network => "SOUS-RÉSEAU",
+            Type::Secret => "MODIFIÉ",
+            _ => "NOM PODMAN",
+        };
         let widths = [
             Constraint::Fill(1),
             Constraint::Length(10),
@@ -814,6 +844,8 @@ fn saved_hint(ty: Type, new: bool) -> &'static str {
     match (ty, new) {
         (Type::Container, true) => "F5 pour lancer",
         (Type::Container, false) => "F7 pour appliquer",
+        (Type::Secret, true) => "F3 sur « Secret » dans un conteneur pour l'utiliser",
+        (Type::Secret, false) => "F7 sur les conteneurs qui l'utilisent pour appliquer",
         (_, true) => "sera créé au lancement d'un conteneur qui l'utilise",
         (_, false) => "s'il existe déjà chez Podman, il n'est pas modifié",
     }
@@ -871,10 +903,11 @@ fn draw_form(frame: &mut Frame, area: Rect, form: &Form) {
             let label = if first { field.label } else { "" };
             let bullet = if field.list { "•" } else { " " };
             let label = Span::from(format!("{label:<21}{bullet}  "));
+            let text = if form.is_masked(row) { "•".repeat(row.text.chars().count()) } else { row.text.clone() };
             if i == form.selected {
-                Line::from(vec![label.fg(INFO).bold(), Span::from(row.text.chars().skip(skip).collect::<String>())])
+                Line::from(vec![label.fg(INFO).bold(), Span::from(text.chars().skip(skip).collect::<String>())])
             } else {
-                Line::from(vec![label.fg(DIM), Span::from(row.text.as_str())])
+                Line::from(vec![label.fg(DIM), Span::from(text)])
             }
         })
         .collect();

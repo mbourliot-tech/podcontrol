@@ -2,7 +2,8 @@
 
 use crate::quadlet::Unit;
 use std::path::PathBuf;
-use std::process::Command;
+use std::io::Write;
+use std::process::{Command, Stdio};
 use std::time::Instant;
 use std::{env, fs};
 
@@ -13,6 +14,8 @@ pub enum Type {
     Container,
     Volume,
     Network,
+    /// Stocké par Podman, sans fichier Quadlet.
+    Secret,
 }
 
 impl Type {
@@ -21,6 +24,7 @@ impl Type {
             Type::Container => "container",
             Type::Volume => "volume",
             Type::Network => "network",
+            Type::Secret => "secret",
         }
     }
 
@@ -102,6 +106,30 @@ pub fn run(cmd: &str, args: &[&str]) -> Result<String, String> {
     }
     let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
     Err(if err.is_empty() { format!("{cmd} : {}", out.status) } else { err })
+}
+
+/// Crée ou remplace un secret. La valeur passe par l'entrée standard : elle
+/// n'apparaît ni dans la liste des processus ni sur le disque en dehors de Podman.
+pub fn save_secret(name: &str, value: &str, replace: bool) -> Result<(), String> {
+    let mut args = vec!["secret", "create"];
+    if replace {
+        args.push("--replace");
+    }
+    args.extend([name, "-"]);
+    let out = (|| {
+        let mut child = Command::new("podman")
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin.write_all(value.as_bytes())?;
+        }
+        child.wait_with_output()
+    })()
+    .map_err(|e| format!("podman : {e}"))?;
+    if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
 }
 
 pub fn units_dir() -> PathBuf {
@@ -218,13 +246,18 @@ pub fn logs(item: &Item) -> Result<String, String> {
     }
 }
 
-/// Vérifie qu'un nouveau nom est utilisable et renvoie le nom de fichier.
-pub fn check_new_name(name: &str, ty: Type) -> Result<String, String> {
+pub fn check_name(name: &str) -> Result<(), String> {
     let valid = name.starts_with(|c: char| c.is_ascii_alphanumeric())
         && name.chars().all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c));
     if !valid {
         return Err("Nom invalide : lettres, chiffres, « - », « _ » et « . » seulement".into());
     }
+    Ok(())
+}
+
+/// Vérifie qu'un nouveau nom est utilisable et renvoie le nom de fichier.
+pub fn check_new_name(name: &str, ty: Type) -> Result<String, String> {
+    check_name(name)?;
     let file = format!("{name}.{}", ty.ext());
     if units_dir().join(&file).exists() {
         return Err(format!("{file} existe déjà"));
