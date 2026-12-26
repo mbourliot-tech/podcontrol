@@ -35,6 +35,7 @@ press `L` to switch.
 - Seven days of history, and alerts to ntfy, Discord, Slack or a webhook (optional)
 - Export and import of the configuration
 - Editable colors, with five themes
+- Panels that can be moved, resized or hidden
 - Interface in English or French
 - Pods: containers that share the same network and start together
 - Timers: start a container at a set time, with the next run and the last result
@@ -96,6 +97,7 @@ Log in directly with this account: through `su`, the systemd user session is mis
 | `A` | monitoring and alerts |
 | `E` / `I` | export / import the configuration |
 | `T` | colors |
+| `D` | panel layout (terminal at least 100 columns wide) |
 | `L` | language: French or English |
 | `P` `M` `N` | sort by CPU, memory, name |
 | `F10` or `q` | quit |
@@ -107,7 +109,7 @@ Log in directly with this account: through `su`, the systemd user session is mis
 | `~/.config/containers/systemd/` | Quadlet files |
 | `~/.config/containers/files/` | files linked to containers |
 | `~/.config/containers/images/` | image recipes |
-| `~/.config/podcontrol/` | colors, language, alert address, and your templates in `modeles/*.container` |
+| `~/.config/podcontrol/` | colors, layout, language, alert address, and your templates in `modeles/*.container` |
 | `~/.local/state/podcontrol/` | history and events |
 
 ## Limitations

@@ -345,6 +345,21 @@ const TABLE: &[(&str, &str)] = &[
     ("sans nom ", "unnamed "),
     ("Aucun outil pour installer des programmes dans cette image", "No tool to install programs in this image"),
     ("Mesures et alertes de podcontrol", "podcontrol measurements and alerts"),
+    ("Disposition enregistrée", "Layout saved"),
+    (" Panneau", " Panel"),
+    (" Placer", " Move"),
+    (" Taille", " Size"),
+    (" Part", " Share"),
+    (" Ordre", " Order"),
+    ("Espace", "Space"),
+    (" Masquer", " Hide"),
+    (" Origine", " Reset"),
+    ("masqué", "hidden"),
+    ("disposition", "layout"),
+    ("en haut", "top"),
+    ("en bas", "bottom"),
+    ("à gauche", "left"),
+    ("à droite", "right"),
 ];
 
 #[cfg(test)]

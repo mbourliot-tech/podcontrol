@@ -7,6 +7,7 @@ mod form;
 mod host;
 mod images;
 mod models;
+mod panels;
 mod pods;
 mod quadlet;
 mod registries;
@@ -19,11 +20,12 @@ use backend::{Item, Kind, Type};
 use form::Form;
 use host::Host;
 use lang::tr;
+use panels::{PANELS, Panels, SIDES};
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Cell, Clear, Paragraph, Row, Table, TableState, Wrap};
+use ratatui::widgets::{Block, BorderType, Cell, Clear, Paragraph, Row, Table, TableState, Wrap};
 use ratatui::{DefaultTerminal, Frame};
 use resources::Resource;
 use std::io::IsTerminal;
@@ -65,7 +67,7 @@ F10 q    quitter
     m    créer un conteneur à partir d'un modèle
     A    surveillance et alertes
     E I  exporter, importer la configuration
-    T L  couleurs, langue (français, anglais)
+  T D L  couleurs, disposition des panneaux, langue
 
 Tab         onglet suivant (Maj+Tab : précédent)
 P / M / N   trier par CPU / mémoire / nom
@@ -88,7 +90,7 @@ F10 q    quit
     m    create a container from a template
     A    monitoring and alerts
     E I  export, import the configuration
-    T L  colors, language (French, English)
+  T D L  colors, panel layout, language
 
 Tab         next tab (Shift+Tab: previous)
 P / M / N   sort by CPU / memory / name
@@ -132,6 +134,8 @@ enum Mode {
     History { name: String, hours: u64 },
     /// before : couleurs à remettre si on annule ; typed : code en cours de saisie.
     Colors { selected: usize, before: Palette, typed: Option<String> },
+    /// before : disposition à remettre si on annule.
+    Layout { selected: usize, before: Panels },
 }
 
 struct App {
@@ -144,6 +148,9 @@ struct App {
     resource_table: TableState,
     sort: Sort,
     host: Host,
+    panels: Panels,
+    /// Partie de l'écran au-dessus des touches.
+    body: Rect,
     status: Result<String, String>,
     account: String,
     tx: Sender<Msg>,
@@ -200,6 +207,8 @@ impl App {
             resource_table: TableState::default(),
             sort: Sort::Name,
             host: Host::default(),
+            panels: panels::load(),
+            body: Rect::ZERO,
             status: Ok(tr("Chargement…").into()),
             account: format!("{}@{}", env::var("USER").unwrap_or_default(), host.trim()),
             tx,
@@ -412,6 +421,36 @@ impl App {
                 }
                 set_palette(colors);
             }
+            Mode::Layout { selected, before } => {
+                let (panel, area) = (*selected, self.body);
+                let panels = &mut self.panels;
+                match key.code {
+                    KeyCode::Tab => *selected = (panel + 1) % PANELS.len(),
+                    KeyCode::BackTab => *selected = (panel + PANELS.len() - 1) % PANELS.len(),
+                    KeyCode::Up => panels.place(panel, Some(panels::TOP)),
+                    KeyCode::Down => panels.place(panel, Some(panels::BOTTOM)),
+                    KeyCode::Left => panels.place(panel, Some(panels::LEFT)),
+                    KeyCode::Right => panels.place(panel, Some(panels::RIGHT)),
+                    KeyCode::Char(c @ ('+' | '-')) => panels.resize(panel, c == '+', area),
+                    KeyCode::PageUp => panels.resize_share(panel, true, area),
+                    KeyCode::PageDown => panels.resize_share(panel, false, area),
+                    KeyCode::Enter => panels.reorder(panel),
+                    KeyCode::Char(' ') => {
+                        let side = if panels.side[panel].is_some() { None } else { panels::DEFAULT.side[panel] };
+                        panels.place(panel, side);
+                    }
+                    KeyCode::F(5) => *panels = panels::DEFAULT,
+                    KeyCode::F(2) => {
+                        self.status = panels::save(panels).map(|_| tr("Disposition enregistrée").into());
+                        self.mode = Mode::List;
+                    }
+                    KeyCode::Esc => {
+                        *panels = *before;
+                        self.mode = Mode::List;
+                    }
+                    _ => {}
+                }
+            }
             Mode::History { hours, .. } => {
                 let at = PERIODS.iter().position(|(h, _)| h == hours).unwrap_or(0);
                 match key.code {
@@ -620,6 +659,10 @@ impl App {
             }
             KeyCode::Char('I') => self.mode = Mode::Form(Form::single(Type::Import, String::new())),
             KeyCode::Char('m') if self.tab == Type::Container => self.mode = Mode::Form(Form::models()),
+            KeyCode::Char('D') if self.body.width < panels::NARROW => {
+                self.status = Err(t!("Élargissez le terminal à {} colonnes pour déplacer les panneaux", "Widen the terminal to {} columns to move the panels", panels::NARROW));
+            }
+            KeyCode::Char('D') => self.mode = Mode::Layout { selected: 0, before: self.panels },
             KeyCode::Char('L') => {
                 self.status = lang::toggle().map(|_| t!("Langue : français", "Language: English"));
                 self.refresh();
@@ -938,6 +981,7 @@ impl App {
         let area = frame.area();
         frame.buffer_mut().set_style(area, Style::new().fg(FG).bg(BG));
         let [body, keys] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(area);
+        self.body = body;
         let labels: &[(&str, &str)] = match &self.mode {
             Mode::List if self.tab == Type::Image => &[
                 ("F1", "Aide"),
@@ -1020,6 +1064,17 @@ impl App {
                 ("F2", " Enregistrer"),
                 ("Échap", " Annuler"),
             ],
+            Mode::Layout { .. } => &[
+                ("Tab", " Panneau"),
+                ("←↑↓→", " Placer"),
+                ("+-", " Taille"),
+                ("PgUp PgDn", " Part"),
+                ("Entrée", " Ordre"),
+                ("Espace", " Masquer"),
+                ("F5", " Origine"),
+                ("F2", " Enregistrer"),
+                ("Échap", " Annuler"),
+            ],
             Mode::Logs { .. } => &[("↑↓", " Défiler"), ("←→", " Décaler"), ("Fin", " Suivre"), ("Échap", " Retour")],
             Mode::Form(form) if form.picker.is_some() => &[("↑↓", " Choisir"), ("Entrée", " Valider"), ("Échap", " Retour")],
             Mode::Form(form) if form.pickable().is_some() => &[("F2", " Enregistrer"), ("F3", " Choisir dans la liste"), ("Entrée", " Ajouter une ligne"), ("Échap", " Annuler")],
@@ -1041,11 +1096,12 @@ impl App {
         frame.render_widget(line, keys);
 
         // Les fenêtres d'aide et de confirmation s'affichent par-dessus la liste.
-        if matches!(self.mode, Mode::List | Mode::Help | Mode::ConfirmDelete(_) | Mode::ConfirmResource(_) | Mode::ConfirmData { .. } | Mode::Colors { .. }) {
+        if matches!(self.mode, Mode::List | Mode::Help | Mode::ConfirmDelete(_) | Mode::ConfirmResource(_) | Mode::ConfirmData { .. } | Mode::Colors { .. } | Mode::Layout { .. }) {
             self.draw_dashboard(frame, body);
         }
         match &self.mode {
             Mode::List => {}
+            Mode::Layout { selected, .. } => self.draw_layout(frame, *selected),
             Mode::History { name, hours } => {
                 let period = PERIODS.iter().find(|(h, _)| h == hours).map_or("", |(_, label)| tr(label));
                 let [top, bottom] = Layout::vertical([Constraint::Fill(1), Constraint::Fill(1)]).areas(body);
@@ -1241,21 +1297,40 @@ impl App {
     }
 
     fn draw_dashboard(&mut self, frame: &mut Frame, area: Rect) {
-        let cpu_height = (area.height * 3 / 10).clamp(8, 14);
-        let [cpu, rest] = Layout::vertical([Constraint::Length(cpu_height), Constraint::Min(4)]).areas(area);
-        self.draw_cpu(frame, cpu);
-        // Terminal étroit : la liste prend toute la largeur.
-        if area.width < 100 {
-            return self.draw_tab(frame, rest);
+        let ([cpu, mem, detail], list) = self.panels.arrange(area);
+        if !cpu.is_empty() {
+            self.draw_cpu(frame, cpu);
         }
-        let [side, list] = Layout::horizontal([Constraint::Length(38), Constraint::Min(40)]).areas(rest);
-        let [mem, detail] = Layout::vertical([Constraint::Fill(2), Constraint::Min(9)]).areas(side);
-        self.draw_mem(frame, mem);
+        if !mem.is_empty() {
+            self.draw_mem(frame, mem);
+        }
         match self.tab {
+            _ if detail.is_empty() => {}
             Type::Container => self.draw_detail(frame, detail),
             _ => self.draw_resource_detail(frame, detail),
         }
         self.draw_tab(frame, list);
+    }
+
+    /// Entoure le panneau choisi et montre la place de chacun.
+    fn draw_layout(&self, frame: &mut Frame, selected: usize) {
+        let (areas, list) = self.panels.arrange(self.body);
+        let style = Style::new().fg(WARN).not_bold();
+        let title = tab(vec![tr(PANELS[selected].1).fg(TITLE).bold()], WARN);
+        frame.render_widget(Block::bordered().border_type(BorderType::Double).border_style(style).title(title), areas[selected]);
+        let rows = PANELS.iter().enumerate().map(|(i, (_, label))| {
+            let side = self.panels.side[i].map_or(tr("masqué"), |s| tr(SIDES[s].1));
+            let area = areas[i];
+            let size = if area.is_empty() { "-".into() } else { format!("{} × {}", area.width, area.height) };
+            Row::new(vec![Cell::from(tr(label)), Cell::from(side.fg(INFO)), Cell::from(size.fg(DIM))])
+        });
+        let table = Table::new(rows, [Constraint::Length(9), Constraint::Length(10), Constraint::Length(9)])
+            .style(Style::new().fg(FG).bg(BG))
+            .row_highlight_style(SELECTED)
+            .block(frame_box(tr("disposition"), INFO));
+        let area = list.centered(Constraint::Max(34), Constraint::Max(PANELS.len() as u16 + 2));
+        frame.render_widget(Clear, area);
+        frame.render_stateful_widget(table, area, &mut TableState::default().with_selected(selected));
     }
 
     fn draw_tab(&mut self, frame: &mut Frame, area: Rect) {
@@ -1530,8 +1605,8 @@ impl App {
         for (label, (used, total)) in [(tr("Utilisée"), self.host.mem), ("Swap", self.host.swap)] {
             let ratio = used as f64 / total.max(1) as f64;
             let amount = format!("{} / {}", human(used), human(total));
-            lines.push(Line::from(vec![format!("{label:<10}").fg(TITLE).bold(), format!("{amount:>0$}", width - 10).into()]));
-            let mut spans = meter(ratio, width - 5, &MEM);
+            lines.push(Line::from(vec![format!("{label:<10}").fg(TITLE).bold(), format!("{amount:>0$}", width.saturating_sub(10)).into()]));
+            let mut spans = meter(ratio, width.saturating_sub(5), &MEM);
             spans.push(format!("{:>4.0}%", ratio * 100.0).fg(color(&MEM, ratio)));
             lines.push(Line::from(spans));
         }

@@ -32,6 +32,7 @@ Interface terminal pour gérer des conteneurs Podman **rootless** avec des fichi
 - Historique sur sept jours, et alertes vers ntfy, Discord, Slack ou un webhook (facultatif)
 - Export et import de la configuration
 - Couleurs modifiables, avec cinq thèmes
+- Panneaux à placer, agrandir ou masquer
 - Interface en français ou en anglais
 - Pods : des conteneurs qui partagent le même réseau et se lancent ensemble
 - Timers : lancer un conteneur à heure fixe, avec la prochaine exécution et le dernier résultat
@@ -93,6 +94,7 @@ Connectez-vous directement avec ce compte : via `su`, la session systemd utilisa
 | `A` | surveillance et alertes |
 | `E` / `I` | exporter / importer la configuration |
 | `T` | couleurs |
+| `D` | disposition des panneaux (terminal d'au moins 100 colonnes) |
 | `L` | langue : français ou anglais (au premier lancement, celle du compte) |
 | `P` `M` `N` | trier par CPU, mémoire, nom |
 | `F10` ou `q` | quitter |
@@ -104,7 +106,7 @@ Connectez-vous directement avec ce compte : via `su`, la session systemd utilisa
 | `~/.config/containers/systemd/` | fichiers Quadlet |
 | `~/.config/containers/files/` | fichiers reliés aux conteneurs |
 | `~/.config/containers/images/` | recettes des images |
-| `~/.config/podcontrol/` | couleurs, langue, adresse des alertes, et vos modèles dans `modeles/*.container` |
+| `~/.config/podcontrol/` | couleurs, disposition, langue, adresse des alertes, et vos modèles dans `modeles/*.container` |
 | `~/.local/state/podcontrol/` | historique et événements |
 
 ## Limites
