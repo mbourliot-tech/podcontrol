@@ -11,6 +11,7 @@ mod panels;
 mod pods;
 mod quadlet;
 mod registries;
+mod remote;
 mod resources;
 mod theme;
 mod timers;
@@ -172,7 +173,11 @@ fn main() -> io::Result<()> {
         eprintln!("{}", tr("Pas de session systemd utilisateur : connectez-vous directement en SSH à ce compte (pas via su)."));
         process::exit(1);
     }
-    if env::args().nth(1).as_deref() == Some("collecte") {
+    let args: Vec<String> = env::args().skip(1).collect();
+    if let Some("status" | "follow" | "logs" | "remote") = args.first().map(String::as_str) {
+        process::exit(remote::main(&args));
+    }
+    if args.first().is_some_and(|a| a == "collecte") {
         if let Err(e) = watch::collect() {
             eprintln!("{e}");
             process::exit(1);

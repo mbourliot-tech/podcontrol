@@ -102,6 +102,11 @@ Log in directly with this account: through `su`, the systemd user session is mis
 | `P` `M` `N` | sort by CPU, memory, name |
 | `F10` or `q` | quit |
 
+## Commands without the interface
+
+`podcontrol status`, `follow` and `logs NAME` print the state of the account as JSON, read-only, for example for a
+supervisor connected over SSH. An SSH key can be restricted to these commands. See [docs/remote.md](docs/remote.md).
+
 ## Where the files are
 
 | Folder | Content |

@@ -89,6 +89,8 @@ pub struct Item {
     pub cpu_history: Vec<f64>,
     pub mem: String,
     pub pids: String,
+    /// Relances automatiques par systemd.
+    pub restarts: u64,
 }
 
 impl Item {
@@ -107,6 +109,7 @@ impl Item {
             cpu_history: Vec::new(),
             mem: String::new(),
             pids: String::new(),
+            restarts: 0,
         }
     }
 
@@ -214,7 +217,15 @@ pub fn service_state(properties: &str) -> String {
     }
 }
 
+/// Conteneurs du compte, avec leurs mesures.
 pub fn list() -> Result<Vec<Item>, String> {
+    let mut items = states()?;
+    measure(&mut items);
+    Ok(items)
+}
+
+/// Conteneurs du compte, sans les mesures, plus longues à obtenir.
+pub fn states() -> Result<Vec<Item>, String> {
     let mut items = Vec::new();
     for (file, text) in read_units() {
         let Some(name) = file.strip_suffix(".container") else { continue };
@@ -228,11 +239,12 @@ pub fn list() -> Result<Vec<Item>, String> {
     items.sort_by(|a, b| a.name.cmp(&b.name));
 
     if !items.is_empty() {
-        let mut args = vec!["--user", "show", "-p", "LoadState,ActiveState,SubState", "--"];
+        let mut args = vec!["--user", "show", "-p", "LoadState,ActiveState,SubState,NRestarts", "--"];
         args.extend(items.iter().map(|i| i.service.as_str()));
         let out = run("systemctl", &args)?;
         for (item, block) in items.iter_mut().zip(out.split("\n\n")) {
             item.state = service_state(block);
+            item.restarts = block.lines().find_map(|l| l.strip_prefix("NRestarts=")?.parse().ok()).unwrap_or(0);
         }
     }
 
@@ -260,6 +272,10 @@ pub fn list() -> Result<Vec<Item>, String> {
         }
     }
 
+    Ok(items)
+}
+
+pub fn measure(items: &mut [Item]) {
     // Un conteneur peut disparaître pendant la mesure : on garde alors la liste sans mesures.
     let format = "{{.Name}}\t{{.CPUNano}}\t{{.MemUsage}}\t{{.PIDs}}";
     let stats = run("podman", &["stats", "--no-stream", "--format", format]).unwrap_or_default();
@@ -273,7 +289,6 @@ pub fn list() -> Result<Vec<Item>, String> {
             item.pids = pids.into();
         }
     }
-    Ok(items)
 }
 
 /// Shell disponible dans un conteneur actif : bash si possible, sinon sh.

@@ -99,6 +99,12 @@ Connectez-vous directement avec ce compte : via `su`, la session systemd utilisa
 | `P` `M` `N` | trier par CPU, mémoire, nom |
 | `F10` ou `q` | quitter |
 
+## Commandes sans interface
+
+`podcontrol status`, `follow` et `logs NOM` donnent l'état du compte en JSON, en lecture seule, par exemple pour
+un superviseur connecté en SSH. Une clé SSH peut être limitée à ces commandes. Détails, en anglais :
+[docs/remote.md](docs/remote.md).
+
 ## Où sont les fichiers
 
 | Dossier | Contenu |

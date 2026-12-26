@@ -33,7 +33,7 @@ fn url_path() -> PathBuf {
     config_dir().with_file_name("podcontrol").join("alertes.conf")
 }
 
-fn now() -> u64 {
+pub fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
@@ -160,7 +160,7 @@ struct Seen {
     restarts: u64,
 }
 
-fn is_failed(item: &Item) -> bool {
+pub fn is_failed(item: &Item) -> bool {
     match item.kind {
         Kind::Quadlet => matches!(item.state.as_str(), "failed" | "auto-restart" | "not-found"),
         // 137 et 143 : arrêt demandé.
@@ -183,12 +183,10 @@ fn change(name: &str, old: Option<Seen>, new: Seen) -> Option<String> {
     }
 }
 
-fn restarts(item: &Item) -> u64 {
-    if item.kind != Kind::Quadlet {
-        return 0;
-    }
-    let out = run("systemctl", &["--user", "show", "-p", "NRestarts", "--value", "--", &item.service]);
-    out.ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0)
+/// Occupation du disque du compte, en %.
+pub fn disk_used() -> Result<u32, String> {
+    let used = run("df", &["--output=pcent", &env::var("HOME").unwrap_or_default()])?;
+    Ok(used.lines().last().and_then(|l| l.trim().trim_end_matches('%').parse().ok()).unwrap_or(0))
 }
 
 /// Une mesure : lancée chaque minute par systemd.
@@ -213,11 +211,8 @@ pub fn collect() -> Result<(), String> {
         })
         .collect();
     let mut seen: Vec<(String, Seen)> =
-        items.iter().map(|i| (i.name.clone(), Seen { failed: is_failed(i), restarts: restarts(i) })).collect();
-    let home = env::var("HOME").unwrap_or_default();
-    let used = run("df", &["--output=pcent", &home])?;
-    let used: u32 = used.lines().last().and_then(|l| l.trim().trim_end_matches('%').parse().ok()).unwrap_or(0);
-    seen.push((DISK.into(), Seen { failed: used > DISK_LIMIT, restarts: 0 }));
+        items.iter().map(|i| (i.name.clone(), Seen { failed: is_failed(i), restarts: i.restarts })).collect();
+    seen.push((DISK.into(), Seen { failed: disk_used()? > DISK_LIMIT, restarts: 0 }));
 
     let messages: Vec<String> = seen.iter().filter_map(|(name, new)| change(name, old.get(name).copied(), *new)).collect();
     let lines: Vec<String> = seen
