@@ -2,17 +2,19 @@ mod backend;
 mod form;
 mod host;
 mod quadlet;
+mod resources;
 mod theme;
 
-use backend::{Item, Kind};
-use form::{FIELDS, Form};
+use backend::{Item, Kind, Type};
+use form::Form;
 use host::Host;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Cell, Clear, Paragraph, Row, Table, TableState, Wrap};
+use ratatui::widgets::{Block, Cell, Clear, Paragraph, Row, Table, TableState, Wrap};
 use ratatui::{DefaultTerminal, Frame};
+use resources::Resource;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 use std::{env, fs, io, process, thread};
@@ -32,16 +34,18 @@ F8  l    logs en direct
 F9  d    supprimer
 F10 q    quitter
 
+Tab         conteneurs / volumes / réseaux
 P / M / N   trier par CPU / mémoire / nom
 
 CPU% : 100 % correspond à un cœur entier.
 Type « quadlet » : géré par un fichier .container.
-Type « manuel » : lancé à la main, ni édition ni suppression ici.";
+Type « manuel » : créé à la main, pas d'édition ici.";
 
 type Job = Box<dyn FnOnce() -> Msg + Send>;
 
 enum Msg {
     Items(Result<Vec<Item>, String>),
+    Resources(Type, Result<Vec<Resource>, String>),
     Logs(String, Result<String, String>),
     Done(Result<String, String>),
 }
@@ -60,14 +64,21 @@ enum Mode {
     Logs { item: Item, text: String, up: usize, left: u16 },
     Form(Form),
     ConfirmDelete(Item),
+    ConfirmResource(Resource),
+    /// Effacer les données demande de retaper le nom du volume.
+    ConfirmData { volume: Resource, typed: String },
     /// Texte refusé par Quadlet, gardé pour ne pas perdre la saisie.
-    Invalid { name: String, text: String, error: String },
+    Invalid { file: String, text: String, error: String },
 }
 
 struct App {
     mode: Mode,
     items: Vec<Item>,
     table: TableState,
+    tab: Type,
+    /// Volumes ou réseaux, selon l'onglet.
+    resources: Vec<Resource>,
+    resource_table: TableState,
     sort: Sort,
     host: Host,
     status: Result<String, String>,
@@ -107,6 +118,9 @@ impl App {
             mode: Mode::List,
             items: Vec::new(),
             table: TableState::default(),
+            tab: Type::Container,
+            resources: Vec::new(),
+            resource_table: TableState::default(),
             sort: Sort::Name,
             host: Host::default(),
             status: Ok("Chargement…".into()),
@@ -161,6 +175,10 @@ impl App {
             self.spawn(move || Msg::Logs(item.name.clone(), backend::logs(&item)));
         } else {
             self.spawn(|| Msg::Items(backend::list()));
+            if self.tab != Type::Container {
+                let tab = self.tab;
+                self.spawn(move || Msg::Resources(tab, resources::list(tab)));
+            }
         }
     }
 
@@ -186,6 +204,14 @@ impl App {
                     }
                     Err(e) => self.status = Err(e),
                 }
+            }
+            Msg::Resources(tab, _) if tab != self.tab => {}
+            Msg::Resources(_, Err(e)) => self.status = Err(e),
+            Msg::Resources(_, Ok(list)) => {
+                let index = self.selected_resource().and_then(|s| list.iter().position(|r| r.name == s.name));
+                let fallback = self.resource_table.selected().unwrap_or(0).min(list.len().saturating_sub(1));
+                self.resource_table.select((!list.is_empty()).then_some(index.unwrap_or(fallback)));
+                self.resources = list;
             }
             Msg::Logs(name, result) => {
                 self.refreshing = false;
@@ -220,6 +246,10 @@ impl App {
         self.items.get(self.table.selected()?)
     }
 
+    fn selected_resource(&self) -> Option<&Resource> {
+        self.resources.get(self.resource_table.selected()?)
+    }
+
     /// Renvoie false pour quitter.
     fn key(&mut self, key: KeyEvent, terminal: &mut DefaultTerminal) -> bool {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
@@ -244,11 +274,11 @@ impl App {
                 _ => {}
             },
             Mode::Form(form) => match key.code {
-                KeyCode::Esc => self.mode = Mode::List,
+                KeyCode::Esc if form.picker.is_none() => self.mode = Mode::List,
                 KeyCode::F(2) | KeyCode::Char('s') if ctrl || key.code == KeyCode::F(2) => match form.save() {
-                    Ok(name) => {
-                        let hint = if form.name.is_some() { "F7 pour appliquer" } else { "F5 pour lancer" };
-                        self.saved(&name, hint);
+                    Ok(file) => {
+                        let hint = saved_hint(form.ty, form.file.is_none());
+                        self.saved(&file, hint);
                     }
                     Err(e) => form.error = Some(e),
                 },
@@ -265,10 +295,34 @@ impl App {
                 }
                 self.mode = Mode::List;
             }
-            Mode::Invalid { name, text, .. } => match key.code {
+            Mode::ConfirmResource(resource) => {
+                let resource = resource.clone();
+                self.mode = Mode::List;
+                match key.code {
+                    KeyCode::Char('o') => self.delete_resource(resource, false),
+                    KeyCode::Char('D') if resource.ty == Type::Volume && resource.exists => {
+                        self.mode = Mode::ConfirmData { volume: resource, typed: String::new() };
+                    }
+                    _ => {}
+                }
+            }
+            Mode::ConfirmData { volume, typed } => match key.code {
+                KeyCode::Esc => self.mode = Mode::List,
+                KeyCode::Backspace => {
+                    typed.pop();
+                }
+                KeyCode::Char(c) => typed.push(c),
+                KeyCode::Enter if *typed == volume.name => {
+                    let volume = volume.clone();
+                    self.mode = Mode::List;
+                    self.delete_resource(volume, true);
+                }
+                _ => {}
+            },
+            Mode::Invalid { file, text, .. } => match key.code {
                 KeyCode::Char('e') => {
-                    let (name, text) = (name.clone(), text.clone());
-                    self.edit_text(name, text, terminal);
+                    let (file, text) = (file.clone(), text.clone());
+                    self.edit_text(file, text, terminal);
                 }
                 KeyCode::Esc => self.mode = Mode::List,
                 _ => {}
@@ -284,6 +338,16 @@ impl App {
         };
         match code {
             KeyCode::Char('h') => self.mode = Mode::Help,
+            KeyCode::Tab | KeyCode::BackTab => {
+                self.tab = match (self.tab, code) {
+                    (Type::Container, KeyCode::Tab) | (Type::Network, KeyCode::BackTab) => Type::Volume,
+                    (Type::Volume, KeyCode::Tab) | (Type::Container, _) => Type::Network,
+                    _ => Type::Container,
+                };
+                self.resources.clear();
+                self.resource_table = TableState::default();
+                self.refresh();
+            }
             KeyCode::Char(c @ ('N' | 'P' | 'M')) => {
                 self.sort = match c {
                     'P' => Sort::Cpu,
@@ -294,12 +358,22 @@ impl App {
                 self.set_items(items);
             }
             KeyCode::Char('q') => return false,
+            KeyCode::Up if self.tab != Type::Container => self.resource_table.select_previous(),
+            KeyCode::Down if self.tab != Type::Container => {
+                let next = self.resource_table.selected().map_or(0, |i| i + 1);
+                self.resource_table.select((!self.resources.is_empty()).then(|| next.min(self.resources.len() - 1)));
+            }
             KeyCode::Up => self.table.select_previous(),
             KeyCode::Down => {
                 let next = self.table.selected().map_or(0, |i| i + 1);
                 self.table.select((!self.items.is_empty()).then(|| next.min(self.items.len() - 1)));
             }
-            KeyCode::Char('n') => self.mode = Mode::Form(Form::create()),
+            KeyCode::Char('n') => self.mode = Mode::Form(Form::create(self.tab)),
+            _ if self.tab != Type::Container => {
+                if let Some(resource) = self.selected_resource().cloned() {
+                    self.key_resource(code, resource, terminal);
+                }
+            }
             _ => {
                 if let Some(item) = self.selected().cloned() {
                     self.key_item(code, item, terminal);
@@ -322,12 +396,44 @@ impl App {
                 self.status = Err(format!("{} n'a pas de fichier Quadlet : ni édition ni suppression ici", item.name));
             }
             KeyCode::Char('d') => self.mode = Mode::ConfirmDelete(item),
-            KeyCode::Char('e' | 't') => match backend::read_unit(&item.name) {
-                Ok(text) if code == KeyCode::Char('e') => self.mode = Mode::Form(Form::edit(&item.name, &text)),
-                Ok(text) => self.edit_text(item.name, text, terminal),
-                Err(e) => self.status = Err(e),
-            },
+            KeyCode::Char('e' | 't') => self.open(format!("{}.container", item.name), code, terminal),
             _ => {}
+        }
+    }
+
+    fn key_resource(&mut self, code: KeyCode, resource: Resource, terminal: &mut DefaultTerminal) {
+        let name = &resource.name;
+        match (code, &resource.file) {
+            (KeyCode::Char('e' | 't'), Some(file)) => self.open(file.clone(), code, terminal),
+            (KeyCode::Char('e' | 't'), None) => {
+                self.status = Err(format!("{name} n'a pas de fichier Quadlet : pas d'édition ici"));
+            }
+            (KeyCode::Char('d'), _) if resource.is_builtin() => {
+                self.status = Err("Réseau par défaut de Podman, impossible à supprimer".into());
+            }
+            (KeyCode::Char('d'), _) if !resource.used_by.is_empty() => {
+                self.status = Err(format!("{name} est utilisé par {} : retirez-le d'abord", resource.used_by.join(", ")));
+            }
+            // Sans fichier Quadlet, il ne reste que les données à supprimer.
+            (KeyCode::Char('d'), None) if resource.ty == Type::Volume => {
+                self.mode = Mode::ConfirmData { volume: resource, typed: String::new() };
+            }
+            (KeyCode::Char('d'), _) => self.mode = Mode::ConfirmResource(resource),
+            _ => {}
+        }
+    }
+
+    fn delete_resource(&mut self, resource: Resource, erase_data: bool) {
+        self.status = Ok(format!("Suppression de {}…", resource.name));
+        let _ = self.jobs.send(Box::new(move || Msg::Done(resources::delete(&resource, erase_data))));
+    }
+
+    /// e : formulaire, t : texte.
+    fn open(&mut self, file: String, code: KeyCode, terminal: &mut DefaultTerminal) {
+        match backend::read_unit(&file) {
+            Ok(text) if code == KeyCode::Char('e') => self.mode = Mode::Form(Form::edit(&file, &text)),
+            Ok(text) => self.edit_text(file, text, terminal),
+            Err(e) => self.status = Err(e),
         }
     }
 
@@ -338,17 +444,17 @@ impl App {
         }));
     }
 
-    fn saved(&mut self, name: &str, hint: &str) {
-        self.status = Ok(format!("{name}.container enregistré — {hint}"));
+    fn saved(&mut self, file: &str, hint: &str) {
+        self.status = Ok(format!("{file} enregistré — {hint}"));
         self.mode = Mode::List;
         self.refresh();
     }
 
     /// Édite le texte brut dans l'éditeur du compte ($VISUAL, $EDITOR ou nano).
-    fn edit_text(&mut self, name: String, text: String, terminal: &mut DefaultTerminal) {
+    fn edit_text(&mut self, file: String, text: String, terminal: &mut DefaultTerminal) {
         self.mode = Mode::List;
         let dir = env::var("XDG_RUNTIME_DIR").unwrap_or_default();
-        let path = format!("{dir}/podcontrol-{}.container", process::id());
+        let path = format!("{dir}/podcontrol-{}.{}", process::id(), Type::of(&file).ext());
         if let Err(e) = fs::write(&path, &text) {
             self.status = Err(e.to_string());
             return;
@@ -362,12 +468,12 @@ impl App {
         let _ = fs::remove_file(&path);
         match (exit, edited) {
             (Ok(code), Ok(new)) if code.success() => {
-                if backend::read_unit(&name).is_ok_and(|current| current == new) {
+                if backend::read_unit(&file).is_ok_and(|current| current == new) {
                     self.status = Ok("Aucune modification".into());
                 } else {
-                    match backend::save(&name, &new) {
-                        Ok(()) => self.saved(&name, "F7 pour appliquer"),
-                        Err(error) => self.mode = Mode::Invalid { name, text: new, error },
+                    match backend::save(&file, &new) {
+                        Ok(()) => self.saved(&file, saved_hint(Type::of(&file), false)),
+                        Err(error) => self.mode = Mode::Invalid { file, text: new, error },
                     }
                 }
             }
@@ -380,6 +486,15 @@ impl App {
         frame.buffer_mut().set_style(area, Style::new().fg(FG).bg(BG));
         let [body, keys] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(area);
         let labels: &[(&str, &str)] = match &self.mode {
+            Mode::List if self.tab != Type::Container => &[
+                ("F1", "Aide"),
+                ("F2", "Créer"),
+                ("F3", "Éditer"),
+                ("F4", "Texte"),
+                ("F9", "Suppr."),
+                ("Tab", " Onglet"),
+                ("F10", "Quitter"),
+            ],
             Mode::List => &[
                 ("F1", "Aide"),
                 ("F2", "Créer"),
@@ -394,8 +509,14 @@ impl App {
             ],
             Mode::Help => &[("Échap", " Retour")],
             Mode::Logs { .. } => &[("↑↓", " Défiler"), ("←→", " Décaler"), ("Fin", " Suivre"), ("Échap", " Retour")],
+            Mode::Form(form) if form.picker.is_some() => &[("↑↓", " Choisir"), ("Entrée", " Valider"), ("Échap", " Retour")],
+            Mode::Form(form) if form.pickable().is_some() => &[("F2", " Enregistrer"), ("F3", " Choisir dans la liste"), ("Entrée", " Ajouter une ligne"), ("Échap", " Annuler")],
             Mode::Form(_) => &[("F2", " Enregistrer"), ("↑↓", " Champ"), ("Entrée", " Ajouter une ligne (•)"), ("Échap", " Annuler")],
-            Mode::ConfirmDelete(_) => &[("o", " Supprimer"), ("Échap", " Annuler")],
+            Mode::ConfirmData { .. } => &[("Entrée", " Effacer les données"), ("Échap", " Annuler")],
+            Mode::ConfirmResource(r) if r.ty == Type::Volume && r.exists => {
+                &[("o", " Supprimer le fichier seulement"), ("D", " Effacer aussi les données"), ("Échap", " Annuler")]
+            }
+            Mode::ConfirmDelete(_) | Mode::ConfirmResource(_) => &[("o", " Supprimer"), ("Échap", " Annuler")],
             Mode::Invalid { .. } => &[("e", " Corriger"), ("Échap", " Abandonner")],
         };
         let gap = if area.width >= 92 { "  " } else { "" };
@@ -403,7 +524,7 @@ impl App {
         frame.render_widget(Line::from_iter(spans), keys);
 
         // Les fenêtres d'aide et de confirmation s'affichent par-dessus la liste.
-        if matches!(self.mode, Mode::List | Mode::Help | Mode::ConfirmDelete(_)) {
+        if matches!(self.mode, Mode::List | Mode::Help | Mode::ConfirmDelete(_) | Mode::ConfirmResource(_) | Mode::ConfirmData { .. }) {
             self.draw_dashboard(frame, body);
         }
         match &self.mode {
@@ -414,16 +535,33 @@ impl App {
                 frame.render_widget(Clear, area);
                 frame.render_widget(Paragraph::new(HELP).style(Style::new().fg(FG).bg(BG)).block(block), area);
             }
-            Mode::ConfirmDelete(item) => {
-                let text = format!(
+            Mode::ConfirmDelete(item) => popup(
+                frame,
+                body,
+                format!(
                     "Arrêter {0} et supprimer définitivement {0}.container ?\n\nLes volumes et l'image sont conservés.",
                     item.name
-                );
-                let area = body.centered(Constraint::Max(66), Constraint::Max(7));
-                frame.render_widget(Clear, area);
-                let text = Paragraph::new(text).wrap(Wrap { trim: false }).style(Style::new().fg(FG).bg(BG));
-                frame.render_widget(text.block(frame_box("supprimer", BAD)), area);
+                ),
+            ),
+            Mode::ConfirmResource(r) => {
+                let file = r.file.as_deref().unwrap_or(&r.name);
+                let text = match r.ty {
+                    Type::Volume if r.exists => format!(
+                        "Supprimer {file} ?\n\no : le fichier seulement, les données restent dans {}.\nD : le fichier et les données.",
+                        r.real
+                    ),
+                    _ => format!("Supprimer définitivement {file} ?"),
+                };
+                popup(frame, body, text);
             }
+            Mode::ConfirmData { volume, typed } => popup(
+                frame,
+                body,
+                format!(
+                    "Les données de {} seront effacées définitivement.\nPour confirmer, tapez : {}\n\n> {typed}▏",
+                    volume.real, volume.name
+                ),
+            ),
             Mode::Logs { item, text, up, left } => {
                 let title = format!("logs de {}{}", item.name, if *up == 0 { " (en direct)" } else { "" });
                 let block = frame_box(&title, DETAIL_BOX);
@@ -434,15 +572,19 @@ impl App {
                 frame.render_widget(Paragraph::new(visible).scroll((0, *left)).block(block), body);
             }
             Mode::Form(form) => {
-                let title = form.name.as_ref().map_or("nouveau conteneur".into(), |n| format!("{n}.container"));
+                let title = form.file.clone().unwrap_or_else(|| match form.ty {
+                    Type::Container => "nouveau conteneur".into(),
+                    Type::Volume => "nouveau volume".into(),
+                    Type::Network => "nouveau réseau".into(),
+                });
                 let block = frame_box(&title, CPU_BOX);
                 let inner = block.inner(body);
                 frame.render_widget(block, body);
                 draw_form(frame, inner, form);
             }
-            Mode::Invalid { name, error, .. } => {
+            Mode::Invalid { file, error, .. } => {
                 let text = format!("Quadlet refuse ce fichier, rien n'a été enregistré :\n\n{error}");
-                let block = frame_box(&format!("{name}.container invalide"), BAD);
+                let block = frame_box(&format!("{file} invalide"), BAD);
                 frame.render_widget(Paragraph::new(text).wrap(Wrap { trim: false }).block(block), body);
             }
         }
@@ -454,13 +596,82 @@ impl App {
         self.draw_cpu(frame, cpu);
         // Terminal étroit : la liste prend toute la largeur.
         if area.width < 100 {
-            return self.draw_list(frame, rest);
+            return self.draw_tab(frame, rest);
         }
         let [side, list] = Layout::horizontal([Constraint::Length(38), Constraint::Min(40)]).areas(rest);
         let [mem, detail] = Layout::vertical([Constraint::Fill(2), Constraint::Min(9)]).areas(side);
         self.draw_mem(frame, mem);
-        self.draw_detail(frame, detail);
-        self.draw_list(frame, list);
+        match self.tab {
+            Type::Container => self.draw_detail(frame, detail),
+            _ => self.draw_resource_detail(frame, detail),
+        }
+        self.draw_tab(frame, list);
+    }
+
+    fn draw_tab(&mut self, frame: &mut Frame, area: Rect) {
+        match self.tab {
+            Type::Container => self.draw_list(frame, area),
+            _ => self.draw_resources(frame, area),
+        }
+    }
+
+    /// Cadre de la liste : onglets en haut, dernier message en bas.
+    fn list_block(&self) -> Block<'static> {
+        let status = match &self.status {
+            Ok(s) => s.clone().fg(INFO),
+            Err(e) => e.replace('\n', " | ").fg(BAD),
+        };
+        let mut block = frame_box("", LIST_BOX).title_bottom(status);
+        for (ty, label) in [(Type::Container, "conteneurs"), (Type::Volume, "volumes"), (Type::Network, "réseaux")] {
+            block = block.title(if ty == self.tab { label.fg(TITLE).bold().underlined() } else { label.fg(DIM) });
+        }
+        block
+    }
+
+    fn draw_resource_detail(&self, frame: &mut Frame, area: Rect) {
+        let Some(r) = self.selected_resource() else {
+            return frame.render_widget(frame_box("détail", DETAIL_BOX), area);
+        };
+        let row = |label: &str, value: &str| Line::from(vec![format!("{label:<8}").fg(DIM), value.to_string().into()]);
+        let info = if r.ty == Type::Network { "Réseau" } else { "Dossier" };
+        let used = if r.used_by.is_empty() { "personne".into() } else { r.used_by.join(", ") };
+        let lines = vec![
+            row("Fichier", r.file.as_deref().unwrap_or("aucun")),
+            row("Podman", &r.real),
+            row("Driver", &r.driver),
+            row("Utilisé", &used),
+            row(info, &r.info),
+        ];
+        let text = Paragraph::new(lines).wrap(Wrap { trim: false });
+        frame.render_widget(text.block(frame_box(&r.name, DETAIL_BOX)), area);
+    }
+
+    fn draw_resources(&mut self, frame: &mut Frame, area: Rect) {
+        let rows = self.resources.iter().map(|r| {
+            let (state, state_color) = if r.exists { ("créé", OK) } else { ("pas encore", DIM) };
+            let (kind, kind_color) = if r.file.is_some() { ("quadlet", INFO) } else { ("manuel", DIM) };
+            let info = if r.ty == Type::Network { &r.info } else { &r.real };
+            Row::new(vec![
+                Cell::from(r.name.as_str().fg(TITLE).bold()),
+                Cell::from(state.fg(state_color)),
+                Cell::from(kind.fg(kind_color)),
+                Cell::from(info.as_str()),
+                Cell::from(r.used_by.join(", ")),
+            ])
+        });
+        let info = if self.tab == Type::Network { "SOUS-RÉSEAU" } else { "NOM PODMAN" };
+        let widths = [
+            Constraint::Fill(1),
+            Constraint::Length(10),
+            Constraint::Length(7),
+            Constraint::Fill(1),
+            Constraint::Fill(1),
+        ];
+        let table = Table::new(rows, widths)
+            .header(Row::new(["NOM", "ÉTAT", "TYPE", info, "UTILISÉ PAR"]).style(Style::new().fg(TITLE).bold()))
+            .row_highlight_style(SELECTED)
+            .block(self.list_block());
+        frame.render_stateful_widget(table, area, &mut self.resource_table);
     }
 
     fn draw_cpu(&self, frame: &mut Frame, area: Rect) {
@@ -542,16 +753,10 @@ impl App {
         let count = |color| self.items.iter().filter(|i| state_label(&i.state).1 == color).count();
         let (active, failed) = (count(OK), count(BAD));
         let summary = vec![
-            format!("{active} actifs").fg(OK),
+            format!("{active}/{} actifs", self.items.len()).fg(OK),
             format!(" {failed} en échec").fg(if failed > 0 { BAD } else { DIM }),
         ];
-        let status = match &self.status {
-            Ok(s) => s.clone().fg(INFO),
-            Err(e) => e.replace('\n', " | ").fg(BAD),
-        };
-        let block = frame_box(&format!("conteneurs {}", self.items.len()), LIST_BOX)
-            .title(tab(summary, LIST_BOX).right_aligned())
-            .title_bottom(status);
+        let block = self.list_block().title(tab(summary, LIST_BOX).right_aligned());
 
         let right_cell = |text: String| Cell::from(Line::from(text).alignment(Alignment::Right));
         let dash = |s: &str| if s.is_empty() { "-".to_string() } else { s.to_string() };
@@ -605,6 +810,23 @@ impl App {
     }
 }
 
+fn saved_hint(ty: Type, new: bool) -> &'static str {
+    match (ty, new) {
+        (Type::Container, true) => "F5 pour lancer",
+        (Type::Container, false) => "F7 pour appliquer",
+        (_, true) => "sera créé au lancement d'un conteneur qui l'utilise",
+        (_, false) => "s'il existe déjà chez Podman, il n'est pas modifié",
+    }
+}
+
+/// Fenêtre de confirmation centrée.
+fn popup(frame: &mut Frame, body: Rect, text: String) {
+    let area = body.centered(Constraint::Max(72), Constraint::Max(8));
+    frame.render_widget(Clear, area);
+    let text = Paragraph::new(text).wrap(Wrap { trim: false }).style(Style::new().fg(FG).bg(BG));
+    frame.render_widget(text.block(frame_box("supprimer", BAD)), area);
+}
+
 /// « docker.io/library/nginx:alpine » devient « nginx:alpine ».
 fn short_image(image: &str) -> &str {
     image.trim_start_matches("docker.io/library/")
@@ -644,7 +866,7 @@ fn draw_form(frame: &mut Frame, area: Rect, form: &Form) {
         .enumerate()
         .skip(top)
         .map(|(i, row)| {
-            let field = &FIELDS[row.field];
+            let field = &form.fields[row.field];
             let first = i == 0 || form.rows[i - 1].field != row.field;
             let label = if first { field.label } else { "" };
             let bullet = if field.list { "•" } else { " " };
@@ -661,4 +883,15 @@ fn draw_form(frame: &mut Frame, area: Rect, form: &Form) {
         fields.x + LABEL + (form.cursor - skip) as u16,
         fields.y + (form.selected - top) as u16,
     ));
+
+    if let Some(picker) = &form.picker {
+        let area = area.centered(Constraint::Max(50), Constraint::Max(picker.options.len() as u16 + 2));
+        let rows = picker.options.iter().map(|o| Row::new([o.as_str()]));
+        let table = Table::new(rows, [Constraint::Fill(1)])
+            .style(Style::new().fg(FG).bg(BG))
+            .row_highlight_style(SELECTED)
+            .block(frame_box("choisir", INFO));
+        frame.render_widget(Clear, area);
+        frame.render_stateful_widget(table, area, &mut TableState::default().with_selected(picker.selected));
+    }
 }

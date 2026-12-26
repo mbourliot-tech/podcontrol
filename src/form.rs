@@ -1,7 +1,8 @@
-//! Formulaire des champs courants d'un fichier .container.
+//! Formulaire des champs courants d'un fichier Quadlet.
 
-use crate::backend;
+use crate::backend::{self, Type};
 use crate::quadlet::Unit;
+use crate::resources;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
 pub struct Field {
@@ -18,7 +19,7 @@ const fn field(section: &'static str, key: &'static str, label: &'static str, li
 }
 
 /// Le premier champ (nom du fichier) n'existe qu'à la création.
-pub const FIELDS: &[Field] = &[
+const CONTAINER: &[Field] = &[
     field("", "", "Nom", false, ""),
     field("Unit", "Description", "Description", false, ""),
     field("Container", "Image", "Image", false, "docker.io/library/"),
@@ -31,14 +32,51 @@ pub const FIELDS: &[Field] = &[
     field("Install", "WantedBy", "Lancé au boot par", false, "default.target"),
 ];
 
+const VOLUME: &[Field] = &[
+    field("", "", "Nom", false, ""),
+    field("Unit", "Description", "Description", false, ""),
+    field("Volume", "VolumeName", "Nom chez Podman", false, ""),
+    field("Volume", "Type", "Type (ex. nfs)", false, ""),
+    field("Volume", "Device", "Source", false, ""),
+    field("Volume", "Options", "Options de montage", false, ""),
+];
+
+const NETWORK: &[Field] = &[
+    field("", "", "Nom", false, ""),
+    field("Unit", "Description", "Description", false, ""),
+    field("Network", "NetworkName", "Nom chez Podman", false, ""),
+    field("Network", "Subnet", "Sous-réseau", true, ""),
+    field("Network", "Gateway", "Passerelle", true, ""),
+    field("Network", "DNS", "Serveur DNS", true, ""),
+    field("Network", "Internal", "Sans Internet (true)", false, ""),
+    field("Network", "IPv6", "IPv6 (true)", false, ""),
+];
+
+fn fields(ty: Type) -> &'static [Field] {
+    match ty {
+        Type::Container => CONTAINER,
+        Type::Volume => VOLUME,
+        Type::Network => NETWORK,
+    }
+}
+
 pub struct Row {
     pub field: usize,
     pub text: String,
 }
 
+/// Liste des volumes ou réseaux existants, ouverte avec F3.
+pub struct Picker {
+    pub options: Vec<String>,
+    pub selected: usize,
+}
+
 pub struct Form {
+    pub ty: Type,
+    pub fields: &'static [Field],
     /// None à la création.
-    pub name: Option<String>,
+    pub file: Option<String>,
+    pub picker: Option<Picker>,
     base: Unit,
     pub rows: Vec<Row>,
     pub selected: usize,
@@ -47,24 +85,32 @@ pub struct Form {
 }
 
 impl Form {
-    pub fn create() -> Self {
-        // Les 90 s par défaut de systemd sont trop courtes pour télécharger une grosse image.
-        let base = Unit::parse("[Unit]\n\n[Container]\n\n[Service]\nTimeoutStartSec=900\n\n[Install]\n");
-        let rows = FIELDS.iter().enumerate().map(|(field, f)| Row { field, text: f.default.into() }).collect();
-        Form { name: None, base, rows, selected: 0, cursor: 0, error: None }
+    pub fn create(ty: Type) -> Self {
+        let base = match ty {
+            // Les 90 s par défaut de systemd sont trop courtes pour télécharger une grosse image.
+            Type::Container => "[Unit]\n\n[Container]\n\n[Service]\nTimeoutStartSec=900\n\n[Install]\n",
+            Type::Volume => "[Unit]\n\n[Volume]\n",
+            Type::Network => "[Unit]\n\n[Network]\n",
+        };
+        let fields = fields(ty);
+        let rows = fields.iter().enumerate().map(|(field, f)| Row { field, text: f.default.into() }).collect();
+        Form { ty, fields, file: None, picker: None, base: Unit::parse(base), rows, selected: 0, cursor: 0, error: None }
     }
 
-    pub fn edit(name: &str, text: &str) -> Self {
+    pub fn edit(file: &str, text: &str) -> Self {
+        let ty = Type::of(file);
+        let fields = fields(ty);
         let base = Unit::parse(text);
         let mut rows = Vec::new();
-        for (field, f) in FIELDS.iter().enumerate().skip(1) {
+        for (field, f) in fields.iter().enumerate().skip(1) {
             let mut values = base.get(f.section, f.key);
             if values.is_empty() {
                 values.push(String::new());
             }
             rows.extend(values.into_iter().map(|text| Row { field, text }));
         }
-        let mut form = Form { name: Some(name.into()), base, rows, selected: 0, cursor: 0, error: None };
+        let mut form =
+            Form { ty, fields, file: Some(file.into()), picker: None, base, rows, selected: 0, cursor: 0, error: None };
         form.select(0);
         form
     }
@@ -73,20 +119,19 @@ impl Form {
         let value = |field: usize| -> Vec<String> {
             self.rows.iter().filter(|r| r.field == field).map(|r| r.text.trim().to_string()).filter(|t| !t.is_empty()).collect()
         };
-        let name = match &self.name {
-            Some(name) => name.clone(),
+        let file = match &self.file {
+            Some(file) => file.clone(),
             None => {
                 let name = value(0).pop().unwrap_or_default();
-                backend::check_new_name(&name)?;
-                name
+                backend::check_new_name(&name, self.ty)?
             }
         };
         let mut unit = Unit::parse(&self.base.text());
-        for (i, f) in FIELDS.iter().enumerate().skip(1) {
+        for (i, f) in self.fields.iter().enumerate().skip(1) {
             unit.set(f.section, f.key, &value(i));
         }
-        backend::save(&name, &unit.text())?;
-        Ok(name)
+        backend::save(&file, &unit.text())?;
+        Ok(file)
     }
 
     fn select(&mut self, row: usize) {
@@ -94,7 +139,52 @@ impl Form {
         self.cursor = self.rows[row].text.chars().count();
     }
 
+    /// Type d'élément que F3 propose pour le champ courant.
+    pub fn pickable(&self) -> Option<Type> {
+        match (self.ty, self.fields[self.rows[self.selected].field].key) {
+            (Type::Container, "Volume") => Some(Type::Volume),
+            (Type::Container, "Network") => Some(Type::Network),
+            _ => None,
+        }
+    }
+
+    fn key_picker(&mut self, code: KeyCode) {
+        let Some(picker) = &mut self.picker else { return };
+        match code {
+            KeyCode::Up => picker.selected = picker.selected.saturating_sub(1),
+            KeyCode::Down => picker.selected = (picker.selected + 1).min(picker.options.len().saturating_sub(1)),
+            KeyCode::Esc => self.picker = None,
+            KeyCode::Enter => {
+                if let Some(choice) = picker.options.get(picker.selected) {
+                    let row = &mut self.rows[self.selected];
+                    row.text = if self.fields[row.field].key == "Volume" {
+                        // Garde le chemin déjà saisi : « ancien:/data » devient « nouveau:/data ».
+                        format!("{choice}:{}", row.text.split_once(':').map_or("/", |(_, path)| path))
+                    } else {
+                        choice.clone()
+                    };
+                }
+                self.picker = None;
+                self.select(self.selected);
+            }
+            _ => {}
+        }
+    }
+
     pub fn key(&mut self, key: KeyEvent) {
+        if self.picker.is_some() {
+            return self.key_picker(key.code);
+        }
+        if let (KeyCode::F(3), Some(ty)) = (key.code, self.pickable()) {
+            match resources::choices(ty) {
+                Ok(options) if options.is_empty() => {
+                    self.error = Some("Aucun volume : créez-en un dans l'onglet Volumes".into());
+                }
+                Ok(options) => self.picker = Some(Picker { options, selected: 0 }),
+                Err(e) => self.error = Some(e),
+            }
+            return;
+        }
         let last = self.rows.len() - 1;
         let len = self.rows[self.selected].text.chars().count();
         match key.code {
@@ -102,7 +192,7 @@ impl Form {
             KeyCode::Down | KeyCode::Tab => self.select((self.selected + 1).min(last)),
             KeyCode::Enter => {
                 let field = self.rows[self.selected].field;
-                if FIELDS[field].list && len > 0 {
+                if self.fields[field].list && len > 0 {
                     self.rows.insert(self.selected + 1, Row { field, text: String::new() });
                 }
                 self.select((self.selected + 1).min(self.rows.len() - 1));

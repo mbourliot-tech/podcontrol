@@ -9,6 +9,31 @@ use std::{env, fs};
 const GENERATOR: &str = "/usr/lib/systemd/user-generators/podman-user-generator";
 
 #[derive(Clone, Copy, PartialEq)]
+pub enum Type {
+    Container,
+    Volume,
+    Network,
+}
+
+impl Type {
+    pub fn ext(self) -> &'static str {
+        match self {
+            Type::Container => "container",
+            Type::Volume => "volume",
+            Type::Network => "network",
+        }
+    }
+
+    pub fn of(file: &str) -> Self {
+        match file.rsplit('.').next() {
+            Some("volume") => Type::Volume,
+            Some("network") => Type::Network,
+            _ => Type::Container,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
     Quadlet,
     /// Conteneur lancé à la main, sans fichier Quadlet.
@@ -86,30 +111,37 @@ pub fn units_dir() -> PathBuf {
     config.join("containers/systemd")
 }
 
-fn unit_path(name: &str) -> PathBuf {
-    units_dir().join(format!("{name}.container"))
+pub fn read_unit(file: &str) -> Result<String, String> {
+    fs::read_to_string(units_dir().join(file)).map_err(|e| format!("{file} : {e}"))
 }
 
-pub fn read_unit(name: &str) -> Result<String, String> {
-    fs::read_to_string(unit_path(name)).map_err(|e| format!("{name}.container : {e}"))
+/// Nom et contenu de tous les fichiers Quadlet du compte.
+pub fn read_units() -> Vec<(String, String)> {
+    let Ok(dir) = fs::read_dir(units_dir()) else { return Vec::new() };
+    dir.flatten()
+        .filter_map(|e| Some((e.file_name().into_string().ok()?, fs::read_to_string(e.path()).ok()?)))
+        .collect()
+}
+
+pub fn remove_unit(file: &str) -> Result<(), String> {
+    fs::remove_file(units_dir().join(file)).map_err(|e| format!("{file} : {e}"))
+}
+
+pub fn reload() -> Result<(), String> {
+    run("systemctl", &["--user", "daemon-reload"]).map(|_| ())
 }
 
 pub fn list() -> Result<Vec<Item>, String> {
     let mut items = Vec::new();
-    if let Ok(dir) = fs::read_dir(units_dir()) {
-        for path in dir.flatten().map(|e| e.path()) {
-            if path.extension().is_none_or(|x| x != "container") {
-                continue;
-            }
-            let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-            let unit = Unit::parse(&fs::read_to_string(&path).unwrap_or_default());
-            let last = |key| unit.get("Container", key).pop();
-            items.push(Item {
-                service: format!("{}.service", last("ServiceName").unwrap_or(name.clone())),
-                image: last("Image").unwrap_or_default(),
-                ..Item::new(name, Kind::Quadlet)
-            });
-        }
+    for (file, text) in read_units() {
+        let Some(name) = file.strip_suffix(".container") else { continue };
+        let unit = Unit::parse(&text);
+        let last = |key| unit.get("Container", key).pop();
+        items.push(Item {
+            service: format!("{}.service", last("ServiceName").unwrap_or(name.into())),
+            image: last("Image").unwrap_or_default(),
+            ..Item::new(name.into(), Kind::Quadlet)
+        });
     }
     items.sort_by(|a, b| a.name.cmp(&b.name));
 
@@ -186,26 +218,31 @@ pub fn logs(item: &Item) -> Result<String, String> {
     }
 }
 
-/// Vérifie qu'un nouveau nom est utilisable.
-pub fn check_new_name(name: &str) -> Result<(), String> {
+/// Vérifie qu'un nouveau nom est utilisable et renvoie le nom de fichier.
+pub fn check_new_name(name: &str, ty: Type) -> Result<String, String> {
     let valid = name.starts_with(|c: char| c.is_ascii_alphanumeric())
         && name.chars().all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c));
     if !valid {
         return Err("Nom invalide : lettres, chiffres, « - », « _ » et « . » seulement".into());
     }
-    if unit_path(name).exists() {
-        return Err(format!("{name}.container existe déjà"));
+    let file = format!("{name}.{}", ty.ext());
+    if units_dir().join(&file).exists() {
+        return Err(format!("{file} existe déjà"));
     }
-    let load = run("systemctl", &["--user", "show", "-p", "LoadState", "--value", "--", &format!("{name}.service")])?;
+    let service = match ty {
+        Type::Container => format!("{name}.service"),
+        _ => format!("{name}-{}.service", ty.ext()),
+    };
+    let load = run("systemctl", &["--user", "show", "-p", "LoadState", "--value", "--", &service])?;
     if load.trim() != "not-found" {
-        return Err(format!("Un service {name}.service existe déjà sur ce compte"));
+        return Err(format!("Un service {service} existe déjà sur ce compte"));
     }
-    Ok(())
+    Ok(file)
 }
 
 /// Fait valider le contenu par le générateur Quadlet, à blanc, avec les autres
 /// fichiers du compte pour que les références entre unités soient résolues.
-fn validate(name: &str, content: &str) -> Result<(), String> {
+fn validate(file: &str, content: &str) -> Result<(), String> {
     let runtime = env::var("XDG_RUNTIME_DIR").map_err(|_| "XDG_RUNTIME_DIR absent")?;
     let tmp = PathBuf::from(runtime).join(format!("podcontrol-{}", std::process::id()));
     let result = (|| {
@@ -213,7 +250,7 @@ fn validate(name: &str, content: &str) -> Result<(), String> {
         for entry in fs::read_dir(units_dir())?.flatten().filter(|e| e.path().is_file()) {
             fs::copy(entry.path(), tmp.join(entry.file_name()))?;
         }
-        fs::write(tmp.join(format!("{name}.container")), content)?;
+        fs::write(tmp.join(file), content)?;
         Command::new(GENERATOR).args(["-dryrun", "-user"]).env("QUADLET_UNIT_DIRS", &tmp).output()
     })();
     let _ = fs::remove_dir_all(&tmp);
@@ -225,17 +262,17 @@ fn validate(name: &str, content: &str) -> Result<(), String> {
     let errors: Vec<String> = String::from_utf8_lossy(&out.stderr)
         .lines()
         .filter(|l| !l.contains("Loading source unit file") && !l.contains("Warning:"))
-        .filter(|l| l.contains(&format!("\"{name}.container")) || l.contains(&format!("/{name}.container")))
+        .filter(|l| l.contains(&format!("\"{file}")) || l.contains(&format!("/{file}")))
         .map(|l| l.split_once("]: ").map_or(l, |(_, msg)| msg).to_string())
         .collect();
     if errors.is_empty() { Ok(()) } else { Err(errors.join("\n")) }
 }
 
-pub fn save(name: &str, content: &str) -> Result<(), String> {
+pub fn save(file: &str, content: &str) -> Result<(), String> {
     fs::create_dir_all(units_dir()).map_err(|e| e.to_string())?;
-    validate(name, content)?;
-    fs::write(unit_path(name), content).map_err(|e| e.to_string())?;
-    run("systemctl", &["--user", "daemon-reload"]).map(|_| ())
+    validate(file, content)?;
+    fs::write(units_dir().join(file), content).map_err(|e| e.to_string())?;
+    reload()
 }
 
 /// Arrête le service puis supprime son fichier. Volumes et images sont conservés.
@@ -243,6 +280,6 @@ pub fn delete(item: &Item) -> Result<(), String> {
     if item.state != "not-found" {
         run("systemctl", &["--user", "stop", &item.service])?;
     }
-    fs::remove_file(unit_path(&item.name)).map_err(|e| e.to_string())?;
-    run("systemctl", &["--user", "daemon-reload"]).map(|_| ())
+    remove_unit(&format!("{}.container", item.name))?;
+    reload()
 }

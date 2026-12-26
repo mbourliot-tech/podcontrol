@@ -35,7 +35,8 @@ pub fn color(gradient: &Gradient, ratio: f64) -> Color {
 
 /// Cadre arrondi avec un titre incrusté dans la bordure.
 pub fn frame_box(title: &str, border: Color) -> Block<'static> {
-    Block::bordered().border_type(BorderType::Rounded).border_style(border).title(tab(vec![title.to_string().fg(TITLE).bold()], border))
+    let block = Block::bordered().border_type(BorderType::Rounded).border_style(border);
+    if title.is_empty() { block } else { block.title(tab(vec![title.to_string().fg(TITLE).bold()], border)) }
 }
 
 pub fn tab(content: Vec<Span<'static>>, border: Color) -> Line<'static> {
