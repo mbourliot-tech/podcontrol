@@ -75,6 +75,37 @@ pub fn show_error(message: &str) {
     unsafe { MessageBoxW(null_mut(), wide(message).as_ptr(), wide(NAME).as_ptr(), MB_OK | MB_ICONERROR) };
 }
 
+/// Propose de remplacer la version qui tourne déjà. Renvoie vrai si elle a reçu l'ordre de quitter.
+pub fn replace(port: u16, running: &str) -> bool {
+    let mine = env!("CARGO_PKG_VERSION");
+    let question = if fr() {
+        format!("podcontrol-supervisor {running} est en marche. Le remplacer par la version {mine} ?\n\nVos machines et votre mot de passe sont gardés.")
+    } else {
+        format!("podcontrol-supervisor {running} is running. Replace it with version {mine}?\n\nYour machines and your password are kept.")
+    };
+    unsafe {
+        if MessageBoxW(null_mut(), wide(&question).as_ptr(), wide(NAME).as_ptr(), MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND) != IDYES {
+            return false;
+        }
+        let class = wide(NAME);
+        let mut window = FindWindowW(class.as_ptr(), wide(&title(port)).as_ptr());
+        if window.is_null() {
+            // Version 0.2.0 : le port n'était pas dans le titre.
+            window = FindWindowW(class.as_ptr(), class.as_ptr());
+            if !FindWindowExW(null_mut(), window, class.as_ptr(), class.as_ptr()).is_null() {
+                // Plusieurs en marche : impossible de savoir lequel fermer.
+                return false;
+            }
+        }
+        !window.is_null() && PostMessageW(window, WM_COMMAND, QUIT, 0) != 0
+    }
+}
+
+/// Titre de la fenêtre cachée, pour retrouver celle d'un port.
+fn title(port: u16) -> String {
+    format!("{NAME} {port}")
+}
+
 pub fn start(app: Arc<App>, data: PathBuf) {
     let tray = Tray { app: app.clone(), quiet: data.join("no-notifications") };
     if TRAY.set(tray).is_err() {
@@ -214,6 +245,7 @@ unsafe fn refresh(window: HWND, action: NOTIFY_ICON_MESSAGE) {
 unsafe fn run() {
     unsafe {
         let class = wide(NAME);
+        let title = wide(&title(TRAY.get().map_or(0, |t| t.app.port)));
         let mut description: WNDCLASSW = std::mem::zeroed();
         description.lpfnWndProc = Some(receive);
         description.hInstance = GetModuleHandleW(null());
@@ -221,7 +253,7 @@ unsafe fn run() {
         RegisterClassW(&description);
         TASKBAR.store(RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()), Ordering::Relaxed);
         // Fenêtre jamais affichée : elle ne sert qu'à recevoir les messages de l'icône.
-        let window = CreateWindowExW(0, class.as_ptr(), class.as_ptr(), 0, 0, 0, 0, 0, null_mut(), null_mut(), description.hInstance, null());
+        let window = CreateWindowExW(0, class.as_ptr(), title.as_ptr(), 0, 0, 0, 0, 0, null_mut(), null_mut(), description.hInstance, null());
         if window.is_null() {
             return;
         }

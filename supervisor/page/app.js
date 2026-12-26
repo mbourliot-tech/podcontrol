@@ -1,6 +1,9 @@
 'use strict';
 const TEXT = {
   fr: {
+    open: 'Ouvrir podcontrol', opened: 'podcontrol s\'ouvre dans un terminal', openText: 'Lancez cette commande dans un terminal :', edit: 'Modifier', editTitle: 'Modifier la machine', userKey: 'Votre clé SSH pour ouvrir podcontrol (facultatif)', userKeyText: 'Chemin de la clé sur ce PC, par exemple ~/.ssh/id_ed25519. Vide : votre configuration SSH, ou le mot de passe du compte.', accountText: 'Avec un autre compte, il faudra autoriser le superviseur à nouveau.',
+    renew: 'Vérifier la nouvelle identité', renewTitle: 'La machine a changé d\'identité', renewText: 'C\'est normal si vous l\'avez réinstallée. Sinon, arrêtez-vous là : une autre machine répond peut-être à sa place.', renewText2: 'Si vous continuez, vous devrez vérifier sa nouvelle empreinte et autoriser le superviseur, comme pour une nouvelle machine. Les courbes sont gardées.', renewGo: 'Je l\'ai réinstallée, continuer',
+    changePassword: 'Changer le mot de passe', oldPassword: 'Mot de passe actuel', newPassword: 'Nouveau mot de passe', passwordDone: 'Mot de passe changé, les autres sessions sont fermées',
     ranges: { 7200: '2 heures', 86400: '24 heures', 604800: '7 jours' }, average: p => 'moyenne ' + p, period: 'Période des courbes',
     logs: 'Logs', refresh: 'Actualiser', search: 'Chercher dans les logs', nologs: 'Aucune ligne.', loading: 'Lecture des logs…', actionsCol: 'Actions',
     verbs: { start: 'Lancer', stop: 'Arrêter', restart: 'Relancer' }, sure: { stop: n => 'Arrêter ' + n + ' ?', restart: n => 'Relancer ' + n + ' ?' }, sureText: { stop: 'Il ne répondra plus jusqu\'à ce que vous le relanciez.', restart: 'Il ne répondra plus pendant quelques secondes.' },
@@ -30,13 +33,16 @@ const TEXT = {
     step2: '2. Autoriser le superviseur', step2Text: 'Sur la machine, avec le compte', step2Text2: ', lancez cette commande. Cette clé peut seulement lire l\'état : ni terminal, ni logs, ni action. Vous pourrez autoriser les logs et les actions plus tard.',
     confirm: 'C\'est fait, commencer', testing: 'Essai de l\'accès…',
     first: 'La machine refuse encore la clé. Lancez d\'abord la commande de l\'étape 2 avec le bon compte, puis recommencez.',
-    errors: { password: 'Mot de passe refusé.', code: 'Ce code n\'est pas le bon : ouvrez la page depuis l\'icône près de l\'horloge, il se remplit tout seul.', short: 'Mot de passe trop court.', invalid: 'Adresse, port ou compte non valable.', duplicate: 'Cette machine est déjà dans la liste.', unreachable: 'Machine injoignable.', failed: 'Échec.', network: 'Le superviseur ne répond pas.', 'logs-not-allowed': 'La machine n\'autorise pas la lecture des logs.', 'actions-not-allowed': 'La machine n\'autorise pas les actions.', 'unknown-container': 'Ce conteneur n\'existe plus.', 'bad-request': 'podcontrol est trop ancien sur cette machine.' },
+    errors: { password: 'Mot de passe refusé.', code: 'Ce code n\'est pas le bon : ouvrez la page depuis l\'icône près de l\'horloge, il se remplit tout seul.', short: 'Mot de passe trop court.', invalid: 'Adresse, port ou compte non valable.', duplicate: 'Cette machine est déjà dans la liste.', unreachable: 'Machine injoignable.', failed: 'Échec.', network: 'Le superviseur ne répond pas.', 'no-key': 'Ce fichier de clé n\'existe pas sur ce PC. Indiquez un chemin complet.', 'logs-not-allowed': 'La machine n\'autorise pas la lecture des logs.', 'actions-not-allowed': 'La machine n\'autorise pas les actions.', 'unknown-container': 'Ce conteneur n\'existe plus.', 'bad-request': 'podcontrol est trop ancien sur cette machine.' },
     causes: { unreachable: 'pas de réponse en SSH', denied: 'clé refusée : la machine n\'autorise pas le superviseur', identity: 'l\'identité de la machine a changé : réinstallée, ou une autre machine répond à sa place', 'no-podcontrol': 'podcontrol absent de la machine', protocol: 'version de podcontrol incompatible', 'bad-answer': 'réponse incomprise', silent: 'plus aucune nouvelle', closed: 'connexion coupée', refused: 'demande refusée par podcontrol', 'no-ssh': 'ssh introuvable sur cet ordinateur' },
-    kinds: { start: 'lancé depuis le superviseur', stop: 'arrêté depuis le superviseur', restart: 'relancé depuis le superviseur', 'action-failed': ': l\'action demandée a échoué', offline: 'machine injoignable', online: 'machine revenue', failed: 'en échec', recovered: 'rétabli', restarted: 's\'est arrêté seul, relancé par systemd', 'disk-full': 'disque presque plein', 'disk-ok': 'disque revenu à la normale' },
+    kinds: { identity: 'nouvelle identité à vérifier', start: 'lancé depuis le superviseur', stop: 'arrêté depuis le superviseur', restart: 'relancé depuis le superviseur', 'action-failed': ': l\'action demandée a échoué', offline: 'machine injoignable', online: 'machine revenue', failed: 'en échec', recovered: 'rétabli', restarted: 's\'est arrêté seul, relancé par systemd', 'disk-full': 'disque presque plein', 'disk-ok': 'disque revenu à la normale' },
     states: { active: 'actif', running: 'actif', failed: 'en échec', inactive: 'arrêté', exited: 'arrêté', created: 'créé', paused: 'en pause', activating: 'démarrage', deactivating: 'arrêt en cours', 'auto-restart': 'relance…', 'not-found': 'introuvable' },
     units: ['s', 'min', 'h', 'j'],
   },
   en: {
+    open: 'Open podcontrol', opened: 'podcontrol is opening in a terminal', openText: 'Run this command in a terminal:', edit: 'Edit', editTitle: 'Edit the machine', userKey: 'Your SSH key to open podcontrol (optional)', userKeyText: 'Path of the key on this PC, for example ~/.ssh/id_ed25519. Empty: your SSH configuration, or the password of the account.', accountText: 'With another account, the supervisor must be authorized again.',
+    renew: 'Check the new identity', renewTitle: 'The machine\'s identity has changed', renewText: 'This is normal if you reinstalled it. If not, stop here: another machine may be answering instead.', renewText2: 'If you continue, you will have to check its new fingerprint and authorize the supervisor, as for a new machine. The curves are kept.', renewGo: 'I reinstalled it, continue',
+    changePassword: 'Change the password', oldPassword: 'Current password', newPassword: 'New password', passwordDone: 'Password changed, other sessions are closed',
     ranges: { 7200: '2 hours', 86400: '24 hours', 604800: '7 days' }, average: p => 'average ' + p, period: 'Period of the curves',
     logs: 'Logs', refresh: 'Refresh', search: 'Search the logs', nologs: 'No line.', loading: 'Reading the logs…', actionsCol: 'Actions',
     verbs: { start: 'Start', stop: 'Stop', restart: 'Restart' }, sure: { stop: n => 'Stop ' + n + '?', restart: n => 'Restart ' + n + '?' }, sureText: { stop: 'It will not answer until you start it again.', restart: 'It will not answer for a few seconds.' },
@@ -66,9 +72,9 @@ const TEXT = {
     step2: '2. Authorize the supervisor', step2Text: 'On the machine, with the account', step2Text2: ', run this command. This key can only read the state: no terminal, no logs, no action. You can allow logs and actions later.',
     confirm: 'Done, start', testing: 'Testing access…',
     first: 'The machine still refuses the key. First run the command of step 2 with the right account, then try again.',
-    errors: { password: 'Wrong password.', code: 'Wrong code: open the page from the icon near the clock, it is filled in for you.', short: 'Password too short.', invalid: 'Invalid address, port or account.', duplicate: 'This machine is already in the list.', unreachable: 'Machine unreachable.', failed: 'Failed.', network: 'The supervisor is not answering.', 'logs-not-allowed': 'The machine does not allow reading logs.', 'actions-not-allowed': 'The machine does not allow actions.', 'unknown-container': 'This container no longer exists.', 'bad-request': 'podcontrol is too old on this machine.' },
+    errors: { password: 'Wrong password.', code: 'Wrong code: open the page from the icon near the clock, it is filled in for you.', short: 'Password too short.', invalid: 'Invalid address, port or account.', duplicate: 'This machine is already in the list.', unreachable: 'Machine unreachable.', failed: 'Failed.', network: 'The supervisor is not answering.', 'no-key': 'This key file does not exist on this PC. Enter a full path.', 'logs-not-allowed': 'The machine does not allow reading logs.', 'actions-not-allowed': 'The machine does not allow actions.', 'unknown-container': 'This container no longer exists.', 'bad-request': 'podcontrol is too old on this machine.' },
     causes: { unreachable: 'no answer over SSH', denied: 'key refused: the machine does not authorize the supervisor', identity: 'the machine\'s identity has changed: reinstalled, or another machine is answering instead', 'no-podcontrol': 'podcontrol is not on the machine', protocol: 'incompatible podcontrol version', 'bad-answer': 'answer not understood', silent: 'no more news', closed: 'connection closed', refused: 'request refused by podcontrol', 'no-ssh': 'ssh not found on this computer' },
-    kinds: { start: 'started from the supervisor', stop: 'stopped from the supervisor', restart: 'restarted from the supervisor', 'action-failed': ': the requested action failed', offline: 'machine unreachable', online: 'machine back', failed: 'failed', recovered: 'recovered', restarted: 'stopped by itself, restarted by systemd', 'disk-full': 'disk almost full', 'disk-ok': 'disk back to normal' },
+    kinds: { identity: 'new identity to check', start: 'started from the supervisor', stop: 'stopped from the supervisor', restart: 'restarted from the supervisor', 'action-failed': ': the requested action failed', offline: 'machine unreachable', online: 'machine back', failed: 'failed', recovered: 'recovered', restarted: 'stopped by itself, restarted by systemd', 'disk-full': 'disk almost full', 'disk-ok': 'disk back to normal' },
     states: {},
     units: ['s', 'min', 'h', 'd'],
   },
@@ -99,7 +105,7 @@ function svg(tag, props, ...children) {
 }
 const PATHS = {
   good: 'M4 8.5l2.7 2.7L12 5.5', bad: 'M8 4v5M8 11.8v.2', off: 'M5 8h6', wait: 'M8 5v3.2l2 1.2M13.5 8a5.5 5.5 0 11-11 0 5.5 5.5 0 0111 0z',
-  back: 'M9.5 3.5L5 8l4.5 4.5', theme: 'M13 9.5A5.5 5.5 0 116.5 3 4.5 4.5 0 0013 9.5z', plus: 'M8 3.5v9M3.5 8h9',
+  back: 'M9.5 3.5L5 8l4.5 4.5', theme: 'M13 9.5A5.5 5.5 0 116.5 3 4.5 4.5 0 0013 9.5z', plus: 'M8 3.5v9M3.5 8h9', terminal: 'M3 4.5L6.5 8 3 11.5M8 12h5',
   logs: 'M3.5 4h9M3.5 8h9M3.5 12h5', start: 'M5.5 3.5l6 4.5-6 4.5z', stop: 'M4.5 4.5h7v7h-7z', restart: 'M12.5 8a4.5 4.5 0 11-1.4-3.2M12.6 2.6v2.7H9.9',
 };
 const icon = name => svg('svg', { viewBox: '0 0 16 16', class: 'icon', 'aria-hidden': 'true' }, svg('path', { d: PATHS[name] }));
@@ -317,6 +323,7 @@ function shell() {
   root.replaceChildren(h('header', {}, brand(), h('span', { class: 'space' }),
     h('button', { class: 'main', onclick: addDialog }, icon('plus'), T.add),
     h('button', { class: 'quiet', onclick: () => { setLang(); shell(); route(); } }, T.lang), themeButton(),
+    h('button', { class: 'quiet', onclick: passwordDialog }, T.password),
     h('button', { class: 'quiet', onclick: async () => { await api('POST', 'logout').catch(() => {}); machines.clear(); events = []; start(); } }, T.logout)),
     h('div', { class: 'lost', id: 'lost', role: 'status', hidden: true }, T.lost), h('main', { id: 'view' }));
 }
@@ -438,8 +445,8 @@ function machineView(id) {
       .flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]));
     if (m === shown) return;
     shown = m;
-    title.replaceChildren(h('a', { href: '#', class: 'button quiet round', 'aria-label': T.back, title: T.back }, icon('back')), h('h1', {}, c.name), pill(health(m)));
-    note.replaceChildren(...(m.link === 'offline' ? [h('p', { class: 'notice' }, reason(m) + '. ' + (x ? T.stale : ''))] : m.link === 'pending' ? [h('button', { class: 'main', onclick: () => trustDialog(m) }, T.authorize)] : m.detail ? [h('p', { class: 'notice' }, m.detail)] : []));
+    title.replaceChildren(...[h('a', { href: '#', class: 'button quiet round', 'aria-label': T.back, title: T.back }, icon('back')), h('h1', {}, c.name), pill(health(m)), h('span', { class: 'space' }), c.trusted ? h('button', { onclick: () => openTerminal(machines.get(id)) }, icon('terminal'), T.open) : null].filter(Boolean));
+    note.replaceChildren(...(m.link === 'offline' ? [h('p', { class: 'notice' }, reason(m) + '. ' + (x ? T.stale : '')), ...(m.cause === 'identity' ? [h('p', {}, h('button', { class: 'main', onclick: () => renewDialog(machines.get(id)) }, T.renew))] : [])] : m.link === 'pending' ? [h('button', { class: 'main', onclick: () => trustDialog(m) }, T.authorize)] : m.detail ? [h('p', { class: 'notice' }, m.detail)] : []));
     const last = m.history.at(-1) || [];
     const [points, fine] = curve(m), mean = i => points.length > 1 ? T.average(percent(points.reduce((s, p) => s + p[i], 0) / points.length)) : '';
     cpuNow.textContent = percent(last[1]); memNow.textContent = percent(last[2]); cpuMean.textContent = mean(1); memMean.textContent = mean(2);
@@ -463,7 +470,7 @@ function machineView(id) {
   }
   return { id, els: [title, note, h('div', { class: 'columns' }, h('div', { id: 'detail' },
     h('div', { class: 'tools' }, ranges), h('div', { class: 'charts' }, panel(T.processor, h('div', { class: 'headline' }, cpuNow, cpuMean), cpu.el), panel(T.mem, h('div', { class: 'headline' }, memNow, memMean), mem.el)), wait, panel(T.containers, boxes), table),
-    h('div', {}, panel(T.about, facts, disk, h('button', { class: 'remove', onclick: () => removeDialog(machines.get(id)) }, T.remove)), panel(T.rights, rights), panel(T.events, feed)))], update };
+    h('div', {}, panel(T.about, facts, disk, h('button', { class: 'remove edit', onclick: () => editDialog(machines.get(id)) }, T.edit), h('button', { class: 'remove delete', onclick: () => removeDialog(machines.get(id)) }, T.remove)), panel(T.rights, rights), panel(T.events, feed)))], update };
 }
 
 /* Fenêtres */
@@ -503,6 +510,47 @@ function trustDialog(m) {
       try { await api('POST', 'machines/' + c.id + '/trust', { fingerprint: c.fingerprint }); closeOf(e); } catch (x) { error.textContent = explain(x); }
       go.disabled = false; go.textContent = T.confirm;
     } }, T.confirm)));
+}
+async function openTerminal(m) {
+  try {
+    const answer = await api('POST', 'machines/' + m.config.id + '/terminal');
+    if (!answer.command) return toast(T.opened);
+    dialog(T.open, h('p', {}, T.openText), command(answer.command), h('div', { class: 'actions' }, h('button', { onclick: closeOf }, T.close)));
+  } catch (x) { toast(explain(x), true); }
+}
+/* Fenêtre avec un formulaire : l'erreur reste affichée, la fenêtre se ferme si tout va bien. */
+function formDialog(title, button, fields, submit) {
+  const error = h('p', { class: 'error', role: 'alert' }), go = h('button', { class: 'main' }, button);
+  const d = dialog(title, h('form', { onsubmit: async e => {
+    e.preventDefault(); go.disabled = true; error.textContent = '';
+    try { const next = await submit(e.target.elements); d.close(); next?.(); } catch (x) { error.textContent = typeof x === 'string' ? x : explain(x); }
+    go.disabled = false;
+  } }, fields, error, h('div', { class: 'actions' }, h('button', { type: 'button', onclick: closeOf }, T.cancel), go)));
+}
+function editDialog(m) {
+  const c = m.config;
+  formDialog(T.editTitle, T.save, [field(T.name, { name: 'name', value: c.name, maxlength: 60, autocomplete: 'off' }),
+    h('div', { class: 'pair' }, field(T.addressHint, { name: 'address', value: c.address, required: true, autocomplete: 'off', spellcheck: 'false' }), field(T.port, { name: 'port', type: 'number', min: 1, max: 65535, value: c.port, required: true })),
+    field(T.account, { name: 'account', value: c.account, required: true, autocomplete: 'off', spellcheck: 'false' }), h('p', { class: 'soft' }, T.accountText),
+    field(T.userKey, { name: 'user_key', value: c.user_key, autocomplete: 'off', spellcheck: 'false' }), h('p', { class: 'soft' }, T.userKeyText)], async f => {
+    const changed = await api('POST', 'machines/' + c.id + '/edit', { name: f.name.value, address: f.address.value, port: +f.port.value, account: f.account.value, user_key: f.user_key.value });
+    if (!changed.config.trusted) return () => trustDialog(changed);
+  });
+}
+function renewDialog(m) {
+  formDialog(T.renewTitle, T.renewGo, [h('p', {}, h('b', {}, T.renewText)), h('p', {}, T.renewText2)], async () => {
+    const renewed = await api('POST', 'machines/' + m.config.id + '/identity');
+    return () => trustDialog(renewed);
+  });
+}
+function passwordDialog() {
+  formDialog(T.changePassword, T.save, [field(T.oldPassword, { name: 'old', type: 'password', required: true, autocomplete: 'current-password' }),
+    field(T.newPassword + ' (' + T.chars(minPassword) + ')', { name: 'password', type: 'password', required: true, minlength: minPassword, autocomplete: 'new-password' }),
+    field(T.again, { name: 'again', type: 'password', required: true, autocomplete: 'new-password' })], async f => {
+    if (f.password.value !== f.again.value) throw T.differ;
+    await api('POST', 'password', { old: f.old.value, password: f.password.value });
+    return () => toast(T.passwordDone);
+  });
 }
 function toast(text, bad) {
   const e = h('div', { class: 'toast' + (bad ? ' bad' : ''), role: 'status' }, text);

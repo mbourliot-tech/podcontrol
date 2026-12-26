@@ -47,6 +47,9 @@ pub struct Config {
     pub fingerprint: String,
     /// L'utilisateur a vérifié l'empreinte.
     pub trusted: bool,
+    /// Clé SSH de l'utilisateur pour ouvrir podcontrol dans un terminal ; vide : celle de sa configuration.
+    #[serde(default)]
+    pub user_key: String,
 }
 
 impl Config {
@@ -116,6 +119,18 @@ impl Machine {
             self.since = now();
         }
         (self.link, self.cause, self.detail) = (link, cause, detail);
+    }
+
+    /// Arrête la surveillance jusqu'à une nouvelle autorisation. Les courbes restent.
+    fn forget(&mut self) {
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
+        self.config.trusted = false;
+        self.set_link("pending", "", String::new());
+        self.info.clear();
+        self.containers.clear();
+        self.reported = false;
     }
 
     /// Applique un message reçu et renvoie les événements (genre, conteneur) qu'il révèle.
@@ -255,6 +270,7 @@ impl Fleet {
         for config in configs {
             let mut machine = Machine::new(config);
             let id = machine.config.id.clone();
+            keep_identity(&data, &id);
             let file = data.join("history").join(format!("{id}.csv"));
             machine.averages = read_points(&fs::read_to_string(file).unwrap_or_default(), now().saturating_sub(7 * 86400));
             machines.insert(id, machine);
@@ -359,10 +375,10 @@ impl Fleet {
         if !is_address(address) || !is_account(account) || port == 0 {
             return Err(("invalid", String::new()));
         }
-        if self.machines().values().any(|m| (&*m.config.address, m.config.port, &*m.config.account) == (address, port, account)) {
+        if self.is_known("", address, port, account) {
             return Err(("duplicate", String::new()));
         }
-        let name: String = name.trim().chars().filter(|c| !c.is_control()).take(60).collect();
+        let name = clean_name(name);
         let mut config = Config {
             id: random_hex(8),
             name: if name.is_empty() { address.into() } else { name },
@@ -373,6 +389,7 @@ impl Fleet {
             key_type: String::new(),
             fingerprint: String::new(),
             trusted: false,
+            user_key: String::new(),
         };
         config.public_key = ssh::create_key(&self.data, &config.id).await.map_err(|e| ("failed", e))?;
         match ssh::identity(&self.data, &config.target()).await {
@@ -388,6 +405,74 @@ impl Fleet {
         self.save().map_err(|e| ("failed", e))?;
         self.publish(json!({"type": "machine", "machine": view}));
         Ok(view)
+    }
+
+    fn is_known(&self, except: &str, address: &str, port: u16, account: &str) -> bool {
+        let same = |c: &Config| (&*c.address, c.port, &*c.account) == (address, port, account);
+        self.machines().values().any(|m| m.config.id != except && same(&m.config))
+    }
+
+    /// Modifie une machine en gardant ses courbes et son identité vérifiée. Un autre compte doit être autorisé.
+    pub fn edit(self: &Arc<Self>, id: &str, new: &Edit) -> Result<Value, (&'static str, String)> {
+        let (address, account) = (new.address.trim(), new.account.trim());
+        if !is_address(address) || !is_account(account) || new.port == 0 {
+            return Err(("invalid", String::new()));
+        }
+        if self.is_known(id, address, new.port, account) {
+            return Err(("duplicate", String::new()));
+        }
+        let user_key = user_key(&new.user_key)?;
+        let name = clean_name(&new.name);
+        let result = self.update(id, |m| {
+            let c = &mut m.config;
+            let moved = (&*c.address, c.port) != (address, new.port);
+            let other_account = c.account != account;
+            c.name = if name.is_empty() { address.into() } else { name };
+            (c.address, c.port, c.account, c.user_key) = (address.into(), new.port, account.into(), user_key);
+            if other_account {
+                m.forget();
+            }
+            (moved && !other_account && m.config.trusted, m.view())
+        });
+        let (moved, view) = result.ok_or(("failed", String::new()))?;
+        self.save().map_err(|e| ("failed", e))?;
+        if moved {
+            self.reconnect(id);
+        }
+        Ok(view)
+    }
+
+    /// Relit l'identité d'une machine qui en a changé. Elle devra être vérifiée et autorisée comme une nouvelle.
+    pub async fn renew(&self, id: &str) -> Result<Value, (&'static str, String)> {
+        let config = self.machines().get(id).filter(|m| m.cause == "identity").map(|m| m.config.clone());
+        let config = config.ok_or(("failed", String::new()))?;
+        let (file, old) = (self.data.join("keys").join(format!("{id}.host")), self.data.join("keys").join(format!("{id}.old")));
+        fs::rename(&file, &old).map_err(|e| ("failed", e.to_string()))?;
+        let (kind, fingerprint) = match ssh::identity(&self.data, &config.target()).await {
+            Ok(found) => found,
+            Err(e) => {
+                let _ = fs::rename(&old, &file);
+                return Err(("unreachable", e));
+            }
+        };
+        let _ = fs::remove_file(old);
+        let view = self.update(id, |m| {
+            m.forget();
+            (m.config.key_type, m.config.fingerprint) = (kind, fingerprint);
+            m.view()
+        });
+        self.save().map_err(|e| ("failed", e))?;
+        self.record(&config, "identity", "");
+        view.ok_or(("failed", String::new()))
+    }
+
+    /// Ouvre podcontrol dans un terminal de cet ordinateur, ou renvoie la commande à y lancer.
+    pub fn terminal(&self, id: &str) -> Result<Value, String> {
+        let config = self.machines().get(id).filter(|m| m.config.trusted).map(|m| m.config.clone()).ok_or("")?;
+        #[cfg(windows)]
+        return ssh::open_terminal(&self.data, &config.target(), &config.user_key).map(|_| json!({})).map_err(|e| e.to_string());
+        #[cfg(not(windows))]
+        Ok(json!({"command": format!("ssh -t -p {} {}@{} .local/bin/podcontrol", config.port, config.account, config.address)}))
     }
 
     /// L'utilisateur confirme l'empreinte qu'il a vue : la surveillance commence si la clé est autorisée.
@@ -588,6 +673,45 @@ impl Fleet {
     }
 }
 
+/// Valeurs modifiables d'une machine.
+#[derive(Deserialize)]
+pub struct Edit {
+    name: String,
+    address: String,
+    port: u16,
+    account: String,
+    user_key: String,
+}
+
+fn clean_name(name: &str) -> String {
+    name.trim().chars().filter(|c| !c.is_control()).take(60).collect()
+}
+
+/// Chemin d'une clé SSH de l'utilisateur. « ~ » désigne son dossier personnel.
+fn user_key(text: &str) -> Result<String, (&'static str, String)> {
+    let text = text.trim().trim_matches('"');
+    let home = std::env::var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap_or_default();
+    let path = match text.strip_prefix("~/").or_else(|| text.strip_prefix("~\\")) {
+        Some(rest) => PathBuf::from(home).join(rest).to_string_lossy().into_owned(),
+        None => text.to_string(),
+    };
+    if !path.is_empty() && (path.contains('"') || !std::path::Path::new(&path).is_absolute() || !std::path::Path::new(&path).is_file()) {
+        return Err(("no-key", String::new()));
+    }
+    Ok(path)
+}
+
+/// Les premières versions rangeaient l'identité sous l'adresse de la machine, et non sous ssh::ALIAS.
+fn keep_identity(data: &std::path::Path, id: &str) {
+    let file = data.join("keys").join(format!("{id}.host"));
+    let Ok(text) = fs::read_to_string(&file) else { return };
+    if let Some((name, key)) = text.split_once(' ')
+        && name != ssh::ALIAS
+    {
+        let _ = replace_file(file, &format!("{} {key}", ssh::ALIAS));
+    }
+}
+
 /// Ces deux valeurs sont passées à ssh : un tiret en tête serait lu comme une option.
 fn is_address(text: &str) -> bool {
     !text.is_empty()
@@ -611,7 +735,7 @@ mod tests {
         let text = |s: &str| s.to_string();
         Machine::new(Config {
             id: text("00"), name: text("m"), address: text("m"), port: 22, account: text("a"),
-            public_key: text(""), key_type: text(""), fingerprint: text(""), trusted: true,
+            public_key: text(""), key_type: text(""), fingerprint: text(""), trusted: true, user_key: text(""),
         })
     }
 

@@ -1,6 +1,6 @@
 //! Page web et connexion par mot de passe.
 
-use crate::fleet::{Fleet, now};
+use crate::fleet::{Edit, Fleet, now};
 use crate::{hex, random_hex, replace_file};
 use argon2::Argon2;
 use axum::extract::{Path, Request, State};
@@ -26,7 +26,7 @@ const MIN_PASSWORD: usize = 10;
 pub struct App {
     pub fleet: Arc<Fleet>,
     data: PathBuf,
-    port: u16,
+    pub port: u16,
     /// « sel:empreinte » du mot de passe, vide avant le premier réglage.
     password: Mutex<String>,
     setup: String,
@@ -73,6 +73,30 @@ impl App {
         self.sessions.lock().unwrap().get(token).is_some_and(|end| *end > now())
     }
 
+    async fn check(&self, password: &str) -> Result<(), Failure> {
+        let stored = self.password.lock().unwrap().clone();
+        let (salt, expected) = stored.split_once(':').unwrap_or_default();
+        if expected.is_empty() || digest(password.into(), salt.into()).await != expected {
+            // Au plus un essai raté par seconde, tous essais confondus.
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            return Err(failure(StatusCode::FORBIDDEN, "password", ""));
+        }
+        Ok(())
+    }
+
+    async fn set_password(&self, password: &str) -> Result<(), Failure> {
+        let salt = random_hex(16);
+        let digest = digest(password.into(), salt.clone()).await;
+        if digest.is_empty() {
+            return Err(failure(StatusCode::INTERNAL_SERVER_ERROR, "failed", ""));
+        }
+        let stored = format!("{salt}:{digest}");
+        replace_file(self.data.join("password"), &stored)
+            .map_err(|e| failure(StatusCode::INTERNAL_SERVER_ERROR, "failed", &e.to_string()))?;
+        *self.password.lock().unwrap() = stored;
+        Ok(())
+    }
+
     fn open_session(&self) -> Response {
         let token = random_hex(32);
         let mut sessions = self.sessions.lock().unwrap();
@@ -106,11 +130,15 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/setup", post(setup))
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
+        .route("/api/password", post(change_password))
         .route("/api/state", get(|State(app): Shared| async move { Json(app.fleet.state()) }))
         .route("/api/news", get(news))
         .route("/api/machines", post(add))
         .route("/api/machines/{id}", delete(remove))
         .route("/api/machines/{id}/trust", post(trust))
+        .route("/api/machines/{id}/edit", post(edit))
+        .route("/api/machines/{id}/identity", post(identity))
+        .route("/api/machines/{id}/terminal", post(terminal))
         .route("/api/machines/{id}/reconnect", post(reconnect))
         .route("/api/machines/{id}/history", get(history))
         .route("/api/machines/{id}/logs/{*container}", get(logs))
@@ -154,6 +182,7 @@ async fn session(State(app): Shared, headers: HeaderMap) -> Json<Value> {
         "setup": app.setup_code().is_some(),
         "open": token(&headers).is_some_and(|t| app.is_open(t)),
         "min_password": MIN_PASSWORD,
+        "version": env!("CARGO_PKG_VERSION"),
     }))
 }
 
@@ -167,28 +196,26 @@ async fn setup(State(app): Shared, Json(body): Json<Value>) -> Result<Response, 
     if password.chars().count() < MIN_PASSWORD {
         return Err(failure(StatusCode::BAD_REQUEST, "short", ""));
     }
-    let salt = random_hex(16);
-    let digest = digest(password.into(), salt.clone()).await;
-    if digest.is_empty() {
-        return Err(failure(StatusCode::INTERNAL_SERVER_ERROR, "failed", ""));
+    app.set_password(password).await?;
+    Ok(app.open_session())
+}
+
+/// Change le mot de passe et ferme toutes les autres sessions.
+async fn change_password(State(app): Shared, Json(body): Json<Value>) -> Result<Response, Failure> {
+    let _one = app.trying.lock().await;
+    let password = body["password"].as_str().unwrap_or_default();
+    app.check(body["old"].as_str().unwrap_or_default()).await?;
+    if password.chars().count() < MIN_PASSWORD {
+        return Err(failure(StatusCode::BAD_REQUEST, "short", ""));
     }
-    let stored = format!("{salt}:{digest}");
-    replace_file(app.data.join("password"), &stored)
-        .map_err(|e| failure(StatusCode::INTERNAL_SERVER_ERROR, "failed", &e.to_string()))?;
-    *app.password.lock().unwrap() = stored;
+    app.set_password(password).await?;
+    app.sessions.lock().unwrap().clear();
     Ok(app.open_session())
 }
 
 async fn login(State(app): Shared, Json(body): Json<Value>) -> Result<Response, Failure> {
     let _one = app.trying.lock().await;
-    let stored = app.password.lock().unwrap().clone();
-    let (salt, expected) = stored.split_once(':').unwrap_or_default();
-    let given = body["password"].as_str().unwrap_or_default();
-    if expected.is_empty() || digest(given.into(), salt.into()).await != expected {
-        // Au plus un essai raté par seconde, tous essais confondus.
-        tokio::time::sleep(Duration::from_secs(1)).await;
-        return Err(failure(StatusCode::FORBIDDEN, "password", ""));
-    }
+    app.check(body["password"].as_str().unwrap_or_default()).await?;
     Ok(app.open_session())
 }
 
@@ -217,6 +244,19 @@ async fn add(State(app): Shared, Json(body): Json<Value>) -> Result<Json<Value>,
 async fn trust(State(app): Shared, Path(id): Path<String>, Json(body): Json<Value>) -> Result<Json<Value>, Failure> {
     let done = app.fleet.trust(&id, body["fingerprint"].as_str().unwrap_or_default()).await;
     done.map(|_| Json(json!({}))).map_err(|(code, detail)| failure(StatusCode::BAD_REQUEST, code, &detail))
+}
+
+async fn edit(State(app): Shared, Path(id): Path<String>, Json(body): Json<Edit>) -> Result<Json<Value>, Failure> {
+    app.fleet.edit(&id, &body).map(Json).map_err(|(code, detail)| failure(StatusCode::BAD_REQUEST, code, &detail))
+}
+
+async fn identity(State(app): Shared, Path(id): Path<String>) -> Result<Json<Value>, Failure> {
+    let renewed = app.fleet.renew(&id).await;
+    renewed.map(Json).map_err(|(code, detail)| failure(StatusCode::BAD_REQUEST, code, &detail))
+}
+
+async fn terminal(State(app): Shared, Path(id): Path<String>) -> Result<Json<Value>, Failure> {
+    app.fleet.terminal(&id).map(Json).map_err(|e| failure(StatusCode::BAD_REQUEST, "failed", &e))
 }
 
 async fn reconnect(State(app): Shared, Path(id): Path<String>) -> Result<Json<Value>, Failure> {

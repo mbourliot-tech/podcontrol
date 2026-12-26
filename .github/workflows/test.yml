@@ -1,0 +1,25 @@
+name: test
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # podcontrol est fait pour Linux ; le superviseur pour les deux.
+          - os: ubuntu-latest
+            packages: --workspace
+          - os: windows-latest
+            packages: -p podcontrol-supervisor
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup component add clippy
+      - run: cargo clippy --locked ${{ matrix.packages }} --all-targets -- -D warnings
+      - run: cargo test --locked ${{ matrix.packages }}
+      - run: node --check supervisor/page/app.js

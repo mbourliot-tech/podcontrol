@@ -17,6 +17,10 @@ fn program(name: &str) -> Command {
     Command::new(name)
 }
 
+/// Nom de la machine dans son fichier d'identité. Il ne dépend pas de l'adresse : après un changement d'adresse,
+/// c'est toujours la même identité qui est exigée.
+pub const ALIAS: &str = "podcontrol";
+
 pub struct Target<'a> {
     pub id: &'a str,
     pub address: &'a str,
@@ -38,6 +42,7 @@ pub fn connect(data: &Path, target: &Target, host_key: &str, request: &str) -> C
         "ServerAliveCountMax=3",
         "UpdateHostKeys=no",
         "HashKnownHosts=no",
+        &format!("HostKeyAlias={ALIAS}"),
         &format!("StrictHostKeyChecking={host_key}"),
         &format!("UserKnownHostsFile=keys/{}.host", target.id),
         &format!("GlobalKnownHostsFile=keys/{}.host", target.id),
@@ -101,6 +106,46 @@ pub async fn identity(data: &Path, target: &Target<'_>) -> Result<(String, Strin
     let shown = keygen(data, &["-l", "-f", &file]).await?;
     let fingerprint = shown.split_whitespace().find(|w| w.starts_with("SHA256:")).ok_or("no fingerprint")?;
     Ok((kind.into(), fingerprint.into()))
+}
+
+/// Ouvre podcontrol dans un terminal, avec l'accès SSH de l'utilisateur : sa clé, sa configuration ou son mot de
+/// passe. La clé du superviseur, limitée, ne sert pas ici.
+#[cfg(windows)]
+pub fn open_terminal(data: &Path, target: &Target, user_key: &str) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr::null;
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::*;
+    let wide = |text: &std::ffi::OsStr| -> Vec<u16> { text.encode_wide().chain([0]).collect() };
+    // Les valeurs passent par des variables lues en dernier (!NOM!) : cmd ne les interprète jamais.
+    let key = if user_key.is_empty() { "" } else { "-o IdentitiesOnly=yes -i \"!PC_KEY!\" " };
+    let line = format!(
+        "cmd.exe /d /v:on /s /c \"title podcontrol !PC_TARGET!& \"!SystemRoot!\\System32\\OpenSSH\\ssh.exe\" -t {key}\
+         -o HostKeyAlias={ALIAS} -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o UserKnownHostsFile=keys/{}.host \
+         -p {} !PC_TARGET! .local/bin/podcontrol& if errorlevel 1 pause\"",
+        target.id, target.port
+    );
+    let mut variables: Vec<_> = std::env::vars_os().filter(|(name, _)| !name.is_empty()).collect();
+    variables.push(("PC_KEY".into(), user_key.into()));
+    variables.push(("PC_TARGET".into(), format!("{}@{}", target.account, target.address).into()));
+    let mut block: Vec<u16> = Vec::new();
+    for (name, value) in variables {
+        block.extend(name.encode_wide().chain([b'=' as u16]).chain(value.encode_wide()).chain([0]));
+    }
+    block.push(0);
+    unsafe {
+        let mut start: STARTUPINFOW = std::mem::zeroed();
+        start.cb = size_of::<STARTUPINFOW>() as u32;
+        let mut process: PROCESS_INFORMATION = std::mem::zeroed();
+        let (mut line, folder) = (wide(line.as_ref()), wide(data.as_os_str()));
+        let flags = CREATE_NEW_CONSOLE | CREATE_UNICODE_ENVIRONMENT;
+        if CreateProcessW(null(), line.as_mut_ptr(), null(), null(), 0, flags, block.as_ptr().cast(), folder.as_ptr(), &start, &mut process) == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+    }
+    Ok(())
 }
 
 pub fn last_line(text: &str) -> String {

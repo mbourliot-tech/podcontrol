@@ -34,6 +34,22 @@ port is opened. The page gives the two commands to run on the machine:
 2. one to authorize the supervisor's key. There is one key per machine, restricted to
    [read-only commands](remote.md): no terminal, no logs, no action.
 
+## Open podcontrol
+
+"Open podcontrol", on the page of a machine, opens a terminal on this PC with podcontrol running on the machine, for
+everything the page does not do: create, edit, files, volumes, timers. It uses your own SSH access, never the key of the
+supervisor, which stays restricted. Under "Edit", you can choose the SSH key to use; without one, your SSH configuration
+or the password of the account is used. podcontrol must be in `~/.local/bin`.
+
+## Changes
+
+- **Edit** changes the name, address, port or account of a machine and keeps its curves. After a change of address, the
+  machine must still have the identity you verified. Another account must be authorized again.
+- **Reinstalled machine**: the supervisor refuses it because its identity has changed. "Check the new identity" shows the
+  new fingerprint; verify it and authorize the supervisor again, as for a new machine.
+- **Password**: changing it closes all other sessions.
+- **Update**: run the new version. It offers to replace the one that is running.
+
 ## Logs and actions
 
 Reading logs and starting, stopping or restarting containers are off for each new machine. Under "Permissions", the page

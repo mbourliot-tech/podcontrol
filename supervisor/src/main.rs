@@ -11,7 +11,9 @@ mod web;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, exit};
+use std::time::Duration;
 use std::{env, fs, io};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const USAGE: &str = "podcontrol-supervisor [--port N] [--data DIR] [--no-browser]";
 
@@ -77,11 +79,14 @@ async fn main() {
     let listener = match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
         Ok(listener) => listener,
         Err(e) if e.kind() == io::ErrorKind::AddrInUse => {
-            println!("Port {port} is already in use, probably by podcontrol-supervisor: {url}");
-            if browser {
-                open_browser(&url);
-            }
-            exit(0);
+            let Some(listener) = take_over(port).await else {
+                println!("Port {port} is already in use, probably by podcontrol-supervisor: {url}");
+                if browser {
+                    open_browser(&url);
+                }
+                exit(0);
+            };
+            listener
         }
         Err(e) => fail(&format!("{url}: {e}")),
     };
@@ -105,6 +110,42 @@ async fn main() {
     if let Err(e) = axum::serve(listener, web::router(app)).await {
         fail(&e.to_string());
     }
+}
+
+/// Une autre version occupe le port : la remplace si l'utilisateur accepte.
+async fn take_over(port: u16) -> Option<tokio::net::TcpListener> {
+    let running = running_version(port).await?;
+    if running == env!("CARGO_PKG_VERSION") {
+        return None;
+    }
+    println!("Version {running} is running.");
+    #[cfg(windows)]
+    if tray::replace(port, &running) {
+        for _ in 0..50 {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            if let Ok(listener) = tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
+                return Some(listener);
+            }
+        }
+    }
+    None
+}
+
+/// Version du superviseur qui répond sur ce port. None si c'est un autre programme.
+async fn running_version(port: u16) -> Option<String> {
+    let ask = async {
+        let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.ok()?;
+        let request = format!("GET /api/session HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+        stream.write_all(request.as_bytes()).await.ok()?;
+        let mut answer = Vec::new();
+        stream.take(64 * 1024).read_to_end(&mut answer).await.ok()?;
+        let answer = String::from_utf8(answer).ok()?;
+        let body: serde_json::Value = serde_json::from_str(answer.split_once("\r\n\r\n")?.1).ok()?;
+        body.get("min_password")?;
+        // La version 0.2.0 ne donnait pas son numéro.
+        Some(body["version"].as_str().unwrap_or("0.2.0").to_string())
+    };
+    tokio::time::timeout(Duration::from_secs(3), ask).await.ok()?
 }
 
 fn usage() -> ! {
