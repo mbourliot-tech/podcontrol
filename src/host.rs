@@ -59,7 +59,7 @@ impl Host {
 
         self.load = read("loadavg").split_whitespace().take(3).collect::<Vec<_>>().join(" ");
         let secs = read("uptime").split('.').next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-        let days = if secs >= 86400 { format!("{} j, ", secs / 86400) } else { String::new() };
+        let days = if secs >= 86400 { t!("{} j, ", "{} d, ", secs / 86400) } else { String::new() };
         self.uptime = format!("{days}{:02}:{:02}:{:02}", secs / 3600 % 24, secs / 60 % 60, secs % 60);
 
         let (cpu, mem) = (self.cpu(), self.mem_ratio());

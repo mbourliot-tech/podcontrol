@@ -1,8 +1,9 @@
 //! Volumes, réseaux et secrets : fichiers Quadlet et objets existants chez Podman.
 
+use crate::lang::tr;
 use crate::backend::{Type, read_units, reload, remove_unit, run};
 use crate::quadlet::Unit;
-use crate::{pods, registries, timers};
+use crate::{images, pods, registries, timers};
 
 #[derive(Clone)]
 pub struct Resource {
@@ -102,6 +103,9 @@ pub fn list(ty: Type) -> Result<Vec<Resource>, String> {
     if ty == Type::Pod {
         return pods::list();
     }
+    if ty == Type::Image {
+        return images::list();
+    }
     let (command, format, section, name_key) = match ty {
         Type::Network => ("network", "{{.Name}}\t{{.Driver}}\t{{range .Subnets}}{{.Subnet}} {{end}}", "Network", "NetworkName"),
         Type::Secret => ("secret", "{{.Name}}\t{{.Driver}}\t{{.UpdatedAt}}", "", ""),
@@ -184,7 +188,8 @@ pub fn choices(ty: Type) -> Result<Vec<String>, String> {
     match ty {
         Type::Container => return Ok(timers::services()),
         Type::Pod => return Ok(pods::files()),
-        Type::Timer => return Ok(timers::SCHEDULES.map(String::from).to_vec()),
+        Type::Image => return images::names(),
+        Type::Timer => return Ok(timers::SCHEDULES.map(|s| tr(s).into()).to_vec()),
         _ => {}
     }
     let mut names: Vec<String> = list(ty)?.into_iter().map(|r| r.file.unwrap_or(r.real)).collect();
@@ -206,13 +211,16 @@ pub fn delete(target: &Resource, erase_data: bool) -> Result<String, String> {
     if target.ty == Type::Pod {
         return pods::delete(target);
     }
+    if target.ty == Type::Image {
+        return images::delete(target);
+    }
     // État relu maintenant : arrêter le service d'un élément utilisé arrêterait ses conteneurs.
     let r = list(target.ty)?
         .into_iter()
         .find(|r| r.real == target.real && r.file == target.file)
-        .ok_or_else(|| format!("{} n'existe plus", target.name))?;
+        .ok_or_else(|| t!("{} n'existe plus", "{} no longer exists", target.name))?;
     if !r.used_by.is_empty() {
-        return Err(format!("{} est utilisé par {}", r.name, r.used_by.join(", ")));
+        return Err(t!("{} est utilisé par {}", "{} is used by {}", r.name, r.used_by.join(", ")));
     }
     if r.exists && (erase_data || r.ty != Type::Volume) {
         run("podman", &[r.ty.ext(), "rm", &r.real])?;
@@ -228,9 +236,9 @@ pub fn delete(target: &Resource, erase_data: bool) -> Result<String, String> {
         reload()?;
     }
     Ok(match (r.ty, erase_data, r.exists) {
-        (Type::Volume, true, _) => format!("{} et ses données supprimés", r.name),
-        (Type::Volume, false, true) => format!("{} supprimé, données conservées dans {}", r.name, r.real),
-        _ => format!("{} supprimé", r.name),
+        (Type::Volume, true, _) => t!("{} et ses données supprimés", "{} and its data deleted", r.name),
+        (Type::Volume, false, true) => t!("{} supprimé, données conservées dans {}", "{} deleted, data kept in {}", r.name, r.real),
+        _ => t!("{} supprimé", "{} deleted", r.name),
     })
 }
 

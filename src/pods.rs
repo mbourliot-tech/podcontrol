@@ -1,6 +1,6 @@
 //! Pods : groupes de conteneurs qui partagent le même réseau et se lancent ensemble.
 
-use crate::backend::{Type, read_units, reload, remove_unit, run, service_state};
+use crate::backend::{Type, clear_killed, read_units, reload, remove_unit, run, service_state, stop};
 use crate::quadlet::Unit;
 use crate::resources::Resource;
 use crate::timers;
@@ -74,6 +74,10 @@ pub fn list() -> Result<Vec<Resource>, String> {
 
 /// verb : start, stop ou restart ; agit sur tous les conteneurs du pod.
 pub fn action(r: &Resource, verb: &str) -> Result<(), String> {
+    if r.file.is_some() && verb == "stop" {
+        stop(&r.note)?;
+        return r.used_by.iter().try_for_each(|name| clear_killed(&format!("{name}.service")));
+    }
     match r.file {
         Some(_) => run("systemctl", &["--user", "--no-block", verb, &r.note]),
         None => run("podman", &["pod", verb, &r.real]),
@@ -86,14 +90,14 @@ pub fn delete(target: &Resource) -> Result<String, String> {
     let r = list()?
         .into_iter()
         .find(|r| r.real == target.real && r.file == target.file)
-        .ok_or_else(|| format!("{} n'existe plus", target.name))?;
+        .ok_or_else(|| t!("{} n'existe plus", "{} no longer exists", target.name))?;
     if !r.used_by.is_empty() {
-        return Err(format!("{} contient {}", r.name, r.used_by.join(", ")));
+        return Err(t!("{} contient {}", "{} contains {}", r.name, r.used_by.join(", ")));
     }
     if let Some(file) = &r.file {
         let timers = timers::using(&r.note);
         if !timers.is_empty() {
-            return Err(format!("{} est lancé par le timer {}", r.name, timers.join(", ")));
+            return Err(t!("{} est lancé par le timer {}", "{} is started by the timer {}", r.name, timers.join(", ")));
         }
         if r.driver != "not-found" {
             run("systemctl", &["--user", "stop", &r.note])?;
@@ -104,5 +108,5 @@ pub fn delete(target: &Resource) -> Result<String, String> {
         run("podman", &["pod", "stop", &r.real])?;
         run("podman", &["pod", "rm", &r.real])?;
     }
-    Ok(format!("{} supprimé", r.name))
+    Ok(t!("{} supprimé", "{} deleted", r.name))
 }

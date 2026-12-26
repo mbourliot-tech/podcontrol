@@ -1,3 +1,5 @@
+**Français** | [English](README.en.md)
+
 # podcontrol
 
 Interface terminal pour gérer des conteneurs Podman **rootless** avec des fichiers
@@ -23,6 +25,14 @@ Interface terminal pour gérer des conteneurs Podman **rootless** avec des fichi
 - Volumes et réseaux, avec suppression refusée tant qu'un conteneur les utilise
 - Secrets Podman, avec saisie masquée
 - Connexion aux registres d'images privés, conservée au redémarrage
+- Fichiers d'un conteneur : les modifier ou en ajouter, sans perdre ses changements à la relance
+- Images : fabriquer la sienne à partir d'une recette, par exemple pour y ajouter des programmes
+- Limites de mémoire et de processeur par conteneur
+- Modèles prêts à l'emploi : nginx, MariaDB, PostgreSQL, Redis, Adminer, Uptime Kuma, Vaultwarden
+- Historique sur sept jours, et alertes vers ntfy, Discord, Slack ou un webhook (facultatif)
+- Export et import de la configuration
+- Couleurs modifiables, avec cinq thèmes
+- Interface en français ou en anglais
 - Pods : des conteneurs qui partagent le même réseau et se lancent ensemble
 - Timers : lancer un conteneur à heure fixe, avec la prochaine exécution et le dernier résultat
 
@@ -66,7 +76,7 @@ Connectez-vous directement avec ce compte : via `su`, la session systemd utilisa
 
 | Touche | Action |
 |---|---|
-| `Tab` | conteneurs, pods, volumes, réseaux, secrets, registres, timers |
+| `Tab` | conteneurs, pods, images, volumes, réseaux, secrets, registres, timers |
 | `F1` ou `h` | aide |
 | `F2` ou `n` | créer |
 | `F3` ou `e` | éditer avec le formulaire ; dans un formulaire, choisir dans une liste |
@@ -77,10 +87,30 @@ Connectez-vous directement avec ce compte : via `su`, la session systemd utilisa
 | `F8` ou `l` | logs |
 | `F9` ou `d` | supprimer |
 | `c` | console dans le conteneur |
+| `f` | fichiers du conteneur : modifier, ajouter, puis valider dans une image (`F8`) |
+| `g` | historique du conteneur |
+| `m` | créer un conteneur à partir d'un modèle |
+| `A` | surveillance et alertes |
+| `E` / `I` | exporter / importer la configuration |
+| `T` | couleurs |
+| `L` | langue : français ou anglais (au premier lancement, celle du compte) |
 | `P` `M` `N` | trier par CPU, mémoire, nom |
 | `F10` ou `q` | quitter |
 
+## Où sont les fichiers
+
+| Dossier | Contenu |
+|---|---|
+| `~/.config/containers/systemd/` | fichiers Quadlet |
+| `~/.config/containers/files/` | fichiers reliés aux conteneurs |
+| `~/.config/containers/images/` | recettes des images |
+| `~/.config/podcontrol/` | couleurs, langue, adresse des alertes, et vos modèles dans `modeles/*.container` |
+| `~/.local/state/podcontrol/` | historique et événements |
+
 ## Limites
+
+- L'export ne contient ni les secrets, ni les identifiants de registre, ni les données des volumes
+- Les alertes sont vérifiées une fois par minute, par un timer systemd du compte, et demandent `curl`
 
 - Dans un pod, les ports se déclarent sur le pod, pas sur ses conteneurs
 - Les sous-dossiers de `~/.config/containers/systemd/` sont ignorés

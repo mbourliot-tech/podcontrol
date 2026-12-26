@@ -1,5 +1,6 @@
 //! Accès à Podman et systemd, uniquement avec les droits du compte courant.
 
+use crate::lang::tr;
 use crate::quadlet::Unit;
 use crate::timers;
 use std::path::PathBuf;
@@ -14,6 +15,8 @@ const GENERATOR: &str = "/usr/lib/systemd/user-generators/podman-user-generator"
 pub enum Type {
     Container,
     Pod,
+    /// Image locale, avec ou sans recette.
+    Image,
     Volume,
     Network,
     /// Stocké par Podman, sans fichier Quadlet.
@@ -22,6 +25,13 @@ pub enum Type {
     Registry,
     /// Timer systemd, hors du dossier Quadlet.
     Timer,
+    /// Fichier relié à un conteneur ; seulement pour le formulaire d'ajout.
+    File,
+    /// Adresse des alertes, archive à importer : formulaires d'un seul champ.
+    Alert,
+    Import,
+    /// Modèle de conteneur, à choisir avant le formulaire.
+    Model,
 }
 
 impl Type {
@@ -29,11 +39,14 @@ impl Type {
         match self {
             Type::Container => "container",
             Type::Pod => "pod",
+            Type::Image => "image",
             Type::Volume => "volume",
             Type::Network => "network",
             Type::Secret => "secret",
             Type::Registry => "registry",
             Type::Timer => "timer",
+            Type::File => "file",
+            Type::Alert | Type::Import | Type::Model => "",
         }
     }
 
@@ -53,6 +66,8 @@ pub enum Kind {
     Quadlet,
     /// Conteneur lancé à la main, sans fichier Quadlet.
     Podman,
+    /// Fabrication d'une image, dont service donne le journal.
+    Build,
 }
 
 #[derive(Clone)]
@@ -266,18 +281,35 @@ pub fn shell(container: &str) -> Result<String, String> {
     run("podman", &["exec", container, "sh", "-c", "command -v bash || echo sh"]).map(|s| s.trim().to_string())
 }
 
+/// Arrête un service. Un programme qui ignore la demande d'arrêt est tué au bout de 10 s :
+/// systemd le note « en échec », alors que l'arrêt était voulu.
+pub fn stop(service: &str) -> Result<(), String> {
+    run("systemctl", &["--user", "stop", service])?;
+    clear_killed(service)
+}
+
+pub fn clear_killed(service: &str) -> Result<(), String> {
+    let state = run("systemctl", &["--user", "show", "-p", "ActiveState,ExecMainStatus", "--", service])?;
+    if state.contains("ActiveState=failed") && ["137", "143"].iter().any(|c| state.contains(&format!("ExecMainStatus={c}\n"))) {
+        run("systemctl", &["--user", "reset-failed", service])?;
+    }
+    Ok(())
+}
+
 /// verb : start, stop ou restart.
 pub fn action(item: &Item, verb: &str) -> Result<(), String> {
     match item.kind {
+        Kind::Quadlet if verb == "stop" => return stop(&item.service),
         // --no-block : le premier démarrage peut télécharger une image.
         Kind::Quadlet => run("systemctl", &["--user", "--no-block", verb, &item.service]),
-        Kind::Podman => run("podman", &[verb, &item.name]),
+        _ => run("podman", &[verb, &item.name]),
     }
     .map(|_| ())
 }
 
 pub fn logs(item: &Item) -> Result<String, String> {
     match item.kind {
+        Kind::Build => fs::read_to_string(&item.service).map_err(|_| tr("Pas encore de journal pour cette image").into()),
         Kind::Quadlet => {
             run("journalctl", &["--user", "-u", &item.service, "-n", "500", "--no-pager"])
         }
@@ -291,7 +323,7 @@ pub fn check_name(name: &str) -> Result<(), String> {
     let valid = name.starts_with(|c: char| c.is_ascii_alphanumeric())
         && name.chars().all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c));
     if !valid {
-        return Err("Nom invalide : lettres, chiffres, « - », « _ » et « . » seulement".into());
+        return Err(tr("Nom invalide : lettres, chiffres, « - », « _ » et « . » seulement").into());
     }
     Ok(())
 }
@@ -301,7 +333,7 @@ pub fn check_new_name(name: &str, ty: Type) -> Result<String, String> {
     check_name(name)?;
     let file = format!("{name}.{}", ty.ext());
     if unit_path(&file).exists() {
-        return Err(format!("{file} existe déjà"));
+        return Err(t!("{file} existe déjà", "{file} already exists"));
     }
     let service = match ty {
         Type::Container => format!("{name}.service"),
@@ -310,7 +342,7 @@ pub fn check_new_name(name: &str, ty: Type) -> Result<String, String> {
     };
     let load = run("systemctl", &["--user", "show", "-p", "LoadState", "--value", "--", &service])?;
     if load.trim() != "not-found" {
-        return Err(format!("Un service {service} existe déjà sur ce compte"));
+        return Err(t!("Un service {service} existe déjà sur ce compte", "A service {service} already exists on this account"));
     }
     Ok(file)
 }
@@ -318,7 +350,7 @@ pub fn check_new_name(name: &str, ty: Type) -> Result<String, String> {
 /// Fait valider le contenu par le générateur Quadlet, à blanc, avec les autres
 /// fichiers du compte pour que les références entre unités soient résolues.
 fn validate(file: &str, content: &str) -> Result<(), String> {
-    let runtime = env::var("XDG_RUNTIME_DIR").map_err(|_| "XDG_RUNTIME_DIR absent")?;
+    let runtime = env::var("XDG_RUNTIME_DIR").map_err(|_| tr("XDG_RUNTIME_DIR absent"))?;
     let tmp = PathBuf::from(runtime).join(format!("podcontrol-{}", std::process::id()));
     let result = (|| {
         fs::create_dir_all(&tmp)?;
@@ -329,7 +361,7 @@ fn validate(file: &str, content: &str) -> Result<(), String> {
         Command::new(GENERATOR).args(["-dryrun", "-user"]).env("QUADLET_UNIT_DIRS", &tmp).output()
     })();
     let _ = fs::remove_dir_all(&tmp);
-    let out = result.map_err(|e| format!("Validation impossible : {e}"))?;
+    let out = result.map_err(|e| t!("Validation impossible : {e}", "Validation failed to run: {e}"))?;
     if out.status.success() {
         return Ok(());
     }
@@ -351,7 +383,7 @@ pub fn save(file: &str, content: &str) -> Result<(), String> {
     let has = |key| !unit.get("Container", key).is_empty();
     // Quadlet l'accepte, mais Podman refuse ensuite de lancer le conteneur.
     if has("Pod") && has("PublishPort") && !has("Network") {
-        return Err("Dans un pod, les ports se déclarent sur le pod : retirez-les de ce conteneur".into());
+        return Err(tr("Dans un pod, les ports se déclarent sur le pod : retirez-les de ce conteneur").into());
     }
     fs::create_dir_all(units_dir()).map_err(|e| e.to_string())?;
     validate(file, content)?;

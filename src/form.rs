@@ -1,8 +1,9 @@
 //! Formulaire des champs courants d'un fichier Quadlet.
 
-use crate::backend::{self, Type};
+use crate::lang::tr;
+use crate::backend::{self, Item, Type};
 use crate::quadlet::Unit;
-use crate::{registries, resources};
+use crate::{files, images, models, registries, resources};
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
 pub struct Field {
@@ -31,8 +32,20 @@ const CONTAINER: &[Field] = &[
     field("Container", "Pod", "Pod", false, ""),
     field("Container", "Exec", "Commande", false, ""),
     field("Service", "Restart", "Redémarrage", false, "on-failure"),
+    field("Service", "MemoryMax", "Mémoire max (512M)", false, ""),
+    field("Service", "CPUQuota", "Cpu max (50%)", false, ""),
     field("Install", "WantedBy", "Lancé au boot par", false, "default.target"),
 ];
+
+/// Fichier à relier à un conteneur.
+const FILE: &[Field] = &[
+    field("", "path", "Dans le conteneur", false, "/"),
+    field("", "source", "Copier du serveur", false, ""),
+];
+
+const ALERT: &[Field] = &[field("", "", "Adresse", false, "")];
+const IMPORT: &[Field] = &[field("", "", "Archive", false, "~/podcontrol-")];
+const MODEL: &[Field] = &[field("", "model", "Modèle", false, "")];
 
 const POD: &[Field] = &[
     field("", "", "Nom", false, ""),
@@ -41,6 +54,12 @@ const POD: &[Field] = &[
     field("Pod", "Volume", "Volume", true, ""),
     field("Pod", "Network", "Réseau", true, ""),
     field("Install", "WantedBy", "Lancé au boot par", false, "default.target"),
+];
+
+const IMAGE: &[Field] = &[
+    field("", "", "Nom", false, ""),
+    field("", "base", "Image de départ", false, "docker.io/library/"),
+    field("", "", "Programmes à ajouter", false, ""),
 ];
 
 const VOLUME: &[Field] = &[
@@ -88,11 +107,16 @@ fn fields(ty: Type) -> &'static [Field] {
     match ty {
         Type::Container => CONTAINER,
         Type::Pod => POD,
+        Type::Image => IMAGE,
         Type::Volume => VOLUME,
         Type::Network => NETWORK,
         Type::Secret => SECRET,
         Type::Registry => REGISTRY,
         Type::Timer => TIMER,
+        Type::File => FILE,
+        Type::Alert => ALERT,
+        Type::Import => IMPORT,
+        Type::Model => MODEL,
     }
 }
 
@@ -120,6 +144,8 @@ pub struct Form {
     pub error: Option<String>,
     /// Connexion à un registre en cours.
     pub busy: bool,
+    /// Conteneur auquel relier un fichier.
+    pub item: Option<Item>,
 }
 
 impl Form {
@@ -130,13 +156,13 @@ impl Form {
             Type::Pod => "[Unit]\n\n[Pod]\n\n[Install]\n",
             Type::Volume => "[Unit]\n\n[Volume]\n",
             Type::Network => "[Unit]\n\n[Network]\n",
-            Type::Secret | Type::Registry => "",
+            Type::Secret | Type::Registry | Type::File | Type::Image | Type::Alert | Type::Import | Type::Model => "",
             Type::Timer => "[Unit]\n\n[Timer]\n\n[Install]\nWantedBy=timers.target\n",
         };
         let fields = fields(ty);
         let rows = fields.iter().enumerate().map(|(field, f)| Row { field, text: f.default.into() }).collect();
         let mut form =
-            Form { ty, fields, file: None, picker: None, base: Unit::parse(base), rows, selected: 0, cursor: 0, error: None, busy: false };
+            Form { ty, fields, file: None, picker: None, base: Unit::parse(base), rows, selected: 0, cursor: 0, error: None, busy: false, item: None };
         // Curseur après le texte prérempli.
         form.select(0);
         form
@@ -184,13 +210,45 @@ impl Form {
         let name = self.file.as_deref().unwrap_or(text(0).trim());
         backend::check_name(name)?;
         if text(1).is_empty() {
-            return Err("La valeur est vide".into());
+            return Err(tr("La valeur est vide").into());
         }
         if text(1) != text(2) {
-            return Err("Les deux valeurs sont différentes".into());
+            return Err(tr("Les deux valeurs sont différentes").into());
         }
         backend::save_secret(name, text(1), self.file.is_some())?;
         Ok(name.into())
+    }
+
+    /// Liste des modèles, ouverte aussitôt.
+    pub fn models() -> Self {
+        let mut form = Form::create(Type::Model);
+        let options = models::all().into_iter().map(|(name, _)| name).collect();
+        form.picker = Some(Picker { options, selected: 0 });
+        form
+    }
+
+    /// Nouveau conteneur prérempli par le modèle choisi, ou None si aucun ne l'est encore.
+    pub fn apply_model(&self) -> Option<Self> {
+        let (name, text) = models::all().into_iter().find(|(name, _)| *name == self.rows[0].text)?;
+        let mut form = Form::edit(&format!("{name}.container"), &text);
+        form.file = None;
+        form.rows.insert(0, Row { field: 0, text: name });
+        form.select(0);
+        Some(form)
+    }
+
+    /// Valeur d'un formulaire d'un seul champ.
+    pub fn single(ty: Type, value: String) -> Self {
+        let mut form = Form::create(ty);
+        if !value.is_empty() {
+            form.rows[0].text = value;
+        }
+        form.select(0);
+        form
+    }
+
+    pub fn value(&self) -> &str {
+        self.rows[0].text.trim()
     }
 
     pub fn edit(file: &str, text: &str) -> Self {
@@ -206,7 +264,7 @@ impl Form {
             rows.extend(values.into_iter().map(|text| Row { field, text }));
         }
         let mut form =
-            Form { ty, fields, file: Some(file.into()), picker: None, base, rows, selected: 0, cursor: 0, error: None, busy: false };
+            Form { ty, fields, file: Some(file.into()), picker: None, base, rows, selected: 0, cursor: 0, error: None, busy: false, item: None };
         form.select(0);
         form
     }
@@ -218,6 +276,11 @@ impl Form {
         let value = |field: usize| -> Vec<String> {
             self.rows.iter().filter(|r| r.field == field).map(|r| r.text.trim().to_string()).filter(|t| !t.is_empty()).collect()
         };
+        if self.ty == Type::Image {
+            let text = |field: usize| value(field).pop().unwrap_or_default();
+            images::create(&text(0), &text(1), &text(2))?;
+            return Ok(text(0));
+        }
         let file = match &self.file {
             Some(file) => file.clone(),
             None => {
@@ -229,9 +292,16 @@ impl Form {
         for (i, f) in self.fields.iter().enumerate().skip(1) {
             unit.set(f.section, f.key, &value(i));
         }
+        // systemd ignore une valeur invalide : le conteneur tournerait sans limite.
+        if unit.get("Service", "MemoryMax").iter().any(|v| !is_size(v)) {
+            return Err(tr("Mémoire max : un nombre suivi de M ou G, par exemple 512M ou 2G").into());
+        }
+        if unit.get("Service", "CPUQuota").iter().any(|v| v.strip_suffix('%').is_none_or(|n| n.parse::<u32>().unwrap_or(0) == 0)) {
+            return Err(tr("Cpu max : un pourcentage, par exemple 50% ; 200% correspond à deux cœurs").into());
+        }
         if self.ty == Type::Timer {
             let Some(service) = value(2).pop() else {
-                return Err("Choisissez un conteneur avec F3".into());
+                return Err(tr("Choisissez un conteneur avec F3").into());
             };
             if !service.contains('.') {
                 unit.set("Timer", "Unit", &[format!("{service}.service")]);
@@ -253,10 +323,31 @@ impl Form {
             (Type::Container | Type::Pod, "Network") => Some(Type::Network),
             (Type::Container, "Pod") => Some(Type::Pod),
             (Type::Container, "Secret") => Some(Type::Secret),
+            (Type::Container, "Image") | (Type::Image, "base") => Some(Type::Image),
+            (Type::File, "path") => Some(Type::File),
             (Type::Timer, "Unit") => Some(Type::Container),
             (Type::Timer, "OnCalendar") => Some(Type::Timer),
             _ => None,
         }
+    }
+
+    fn open_picker(&mut self, ty: Type) {
+        let options = match &self.item {
+            Some(item) => files::browse(item, &self.rows[self.selected].text),
+            None => resources::choices(ty),
+        };
+        match options {
+            Ok(options) if options.is_empty() => {
+                self.error = Some(tr("Rien à choisir : créez-en un d'abord dans son onglet (Tab)").into());
+            }
+            Ok(options) => self.picker = Some(Picker { options, selected: 0 }),
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    /// Chemin dans le conteneur et fichier source éventuel.
+    pub fn paths(&self) -> (String, String) {
+        (self.rows[0].text.trim().into(), self.rows[1].text.trim().into())
     }
 
     fn key_picker(&mut self, code: KeyCode) {
@@ -281,6 +372,10 @@ impl Form {
                 }
                 self.picker = None;
                 self.select(self.selected);
+                // Un dossier choisi s'ouvre aussitôt.
+                if self.ty == Type::File && self.rows[self.selected].text.ends_with('/') {
+                    self.open_picker(Type::File);
+                }
             }
             _ => {}
         }
@@ -291,14 +386,7 @@ impl Form {
             return self.key_picker(key.code);
         }
         if let (KeyCode::F(3), Some(ty)) = (key.code, self.pickable()) {
-            match resources::choices(ty) {
-                Ok(options) if options.is_empty() => {
-                    self.error = Some("Rien à choisir : créez-en un d'abord dans son onglet (Tab)".into());
-                }
-                Ok(options) => self.picker = Some(Picker { options, selected: 0 }),
-                Err(e) => self.error = Some(e),
-            }
-            return;
+            return self.open_picker(ty);
         }
         let last = self.rows.len() - 1;
         let len = self.rows[self.selected].text.chars().count();
@@ -341,7 +429,26 @@ impl Form {
     }
 }
 
+/// Taille comprise par systemd : 512M, 2G, 50%, infinity…
+fn is_size(value: &str) -> bool {
+    let number = value.trim_end_matches(['K', 'M', 'G', 'T', '%']);
+    value == "infinity" || (value.len() - number.len() <= 1 && number.parse::<f64>().is_ok_and(|n| n > 0.0))
+}
+
 /// « db-pass » devient « DB_PASS ».
 fn env_name(name: &str) -> String {
     name.to_uppercase().replace(['-', '.'], "_")
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn checks_sizes() {
+        for good in ["512M", "2G", "1.5G", "50%", "infinity"] {
+            assert!(super::is_size(good), "{good}");
+        }
+        for bad in ["512m", "beaucoup", "0", "-5M", "5MG", "M", "2 Go"] {
+            assert!(!super::is_size(bad), "{bad}");
+        }
+    }
 }

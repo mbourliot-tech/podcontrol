@@ -3,6 +3,7 @@
 //! Par défaut, "podman login" écrit dans un dossier vidé au redémarrage. On utilise
 //! ~/.config/containers/auth.json, que Podman relit aussi, y compris pour les Quadlet.
 
+use crate::lang::tr;
 use crate::backend::{Type, config_dir, podman_with_input, read_units, run};
 use crate::quadlet::Unit;
 use crate::resources::Resource;
@@ -77,7 +78,7 @@ pub fn login(registry: &str, user: &str, password: &str) -> Result<(), String> {
 pub fn logout(r: &Resource) -> Result<String, String> {
     let authfile = format!("--authfile={}", auth_file(&r.driver).display());
     run("podman", &["logout", &authfile, &r.name])?;
-    Ok(format!("Déconnecté de {}", r.name))
+    Ok(t!("Déconnecté de {}", "Logged out of {}", r.name))
 }
 
 pub fn check(registry: &str, user: &str, password: &str) -> Result<(), String> {
@@ -85,10 +86,10 @@ pub fn check(registry: &str, user: &str, password: &str) -> Result<(), String> {
         && registry.chars().all(|c| c.is_ascii_alphanumeric() || "._-:/".contains(c))
         && !registry.contains("://");
     if !valid {
-        return Err("Registre invalide : écrivez par exemple docker.io ou registre.local:5000, sans https://".into());
+        return Err(tr("Registre invalide : écrivez par exemple docker.io ou registre.local:5000, sans https://").into());
     }
     if user.is_empty() || password.is_empty() {
-        return Err("L'utilisateur et le mot de passe sont obligatoires".into());
+        return Err(tr("L'utilisateur et le mot de passe sont obligatoires").into());
     }
     Ok(())
 }

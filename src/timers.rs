@@ -2,9 +2,11 @@
 //!
 //! Ils sont dans ~/.config/systemd/user : ce ne sont pas des fichiers Quadlet.
 
+use crate::lang::tr;
 use crate::backend::{Type, config_dir, read_units, reload, remove_unit, run, service_name};
 use crate::quadlet::Unit;
 use crate::resources::Resource;
+use crate::watch;
 use std::path::PathBuf;
 use std::process::Command;
 use std::{env, fs};
@@ -38,7 +40,7 @@ fn short_date(date: &str) -> String {
     let (Some(day), Some(time)) = (words.next(), words.next()) else { return String::new() };
     let day: Vec<&str> = day.split('-').collect();
     let [_, month, day] = day[..] else { return String::new() };
-    format!("{day}/{month} {}", time.get(..5).unwrap_or(time))
+    t!("{day}/{month} {}", "{month}-{day} {}", time.get(..5).unwrap_or(time))
 }
 
 fn target(name: &str, unit: &Unit) -> String {
@@ -51,6 +53,10 @@ fn files() -> Vec<(String, Unit)> {
         .flatten()
         .filter_map(|e| {
             let name = e.file_name().into_string().ok()?.strip_suffix(".timer")?.to_string();
+            // La surveillance se règle dans l'écran des alertes.
+            if name == watch::UNIT {
+                return None;
+            }
             Some((name, Unit::parse(&fs::read_to_string(e.path()).ok()?)))
         })
         .collect();
@@ -62,12 +68,12 @@ fn last_run(service: &str, last_trigger: &str) -> Result<String, String> {
     let s = show(service, "ActiveState,Result,ExecMainStatus,ExecMainStartTimestamp")?;
     let start = short_date(prop(&s, "ExecMainStartTimestamp"));
     Ok(match (prop(&s, "ActiveState"), prop(&s, "Result")) {
-        ("active" | "activating", _) => "en cours".into(),
+        ("active" | "activating", _) => tr("en cours").into(),
         // systemd oublie le résultat au redémarrage, mais pas toujours la date.
-        _ if start.is_empty() && last_trigger.is_empty() => "jamais".into(),
+        _ if start.is_empty() && last_trigger.is_empty() => tr("jamais").into(),
         _ if start.is_empty() => short_date(last_trigger),
-        (_, "success") => format!("{start} réussi"),
-        _ => format!("{start} échec ({})", prop(&s, "ExecMainStatus")),
+        (_, "success") => t!("{start} réussi", "{start} succeeded"),
+        _ => t!("{start} échec ({})", "{start} failed ({})", prop(&s, "ExecMainStatus")),
     })
 }
 
@@ -94,7 +100,7 @@ pub fn list() -> Result<Vec<Resource>, String> {
             let service = target(&name, &unit);
             let timer = show(&file, PROPERTIES)?;
             let mut schedule = unit.get("Timer", "OnCalendar");
-            schedule.extend(unit.get("Timer", "OnBootSec").iter().map(|d| format!("{d} après le boot")));
+            schedule.extend(unit.get("Timer", "OnBootSec").iter().map(|d| t!("{d} après le boot", "{d} after boot")));
             Ok(Resource {
                 ty: Type::Timer,
                 file: Some(file),
@@ -130,18 +136,18 @@ fn validate(file: &str, content: &str) -> Result<(), String> {
     let service = target(file.strip_suffix(".timer").unwrap_or(file), &unit);
     let times = unit.get("Timer", "OnCalendar");
     if times.is_empty() && unit.get("Timer", "OnBootSec").is_empty() && !content.contains("Sec=") {
-        return Err("Indiquez un horaire ou un délai après le boot".into());
+        return Err(tr("Indiquez un horaire ou un délai après le boot").into());
     }
     for time in &times {
         if run("systemd-analyze", &["calendar", "--", time]).is_err() {
-            return Err(format!("Horaire incompris : {time} (F3 propose des exemples)"));
+            return Err(t!("Horaire incompris : {time} (F3 propose des exemples)", "Schedule not understood: {time} (F3 offers examples)"));
         }
     }
     if prop(&show(&service, "LoadState")?, "LoadState") != "loaded" {
-        return Err(format!("{service} n'existe pas : choisissez un conteneur avec F3"));
+        return Err(t!("{service} n'existe pas : choisissez un conteneur avec F3", "{service} does not exist: choose a container with F3"));
     }
 
-    let runtime = env::var("XDG_RUNTIME_DIR").map_err(|_| "XDG_RUNTIME_DIR absent")?;
+    let runtime = env::var("XDG_RUNTIME_DIR").map_err(|_| tr("XDG_RUNTIME_DIR absent"))?;
     let tmp = PathBuf::from(runtime).join(format!("podcontrol-{}", std::process::id()));
     let result = (|| {
         fs::create_dir_all(&tmp)?;
@@ -149,7 +155,7 @@ fn validate(file: &str, content: &str) -> Result<(), String> {
         Command::new("systemd-analyze").args(["--user", "verify"]).arg(tmp.join(file)).output()
     })();
     let _ = fs::remove_dir_all(&tmp);
-    let out = result.map_err(|e| format!("Validation impossible : {e}"))?;
+    let out = result.map_err(|e| t!("Validation impossible : {e}", "Validation failed to run: {e}"))?;
     // Une clé inconnue n'est qu'un avertissement pour systemd ; ici c'est une faute de frappe.
     let errors: Vec<String> = String::from_utf8_lossy(&out.stderr)
         .lines()
@@ -189,7 +195,7 @@ fn forget_last_run(file: &str) {
 /// Prochaine exécution, et avertissement si le conteneur s'y prête mal.
 pub fn summary(file: &str) -> String {
     let next = show(file, PROPERTIES).map(|t| next_run(&t)).unwrap_or_default();
-    let next = if next == "-" { "suspendu".into() } else { format!("prochaine exécution : {next}") };
+    let next = if next == "-" { tr("suspendu").into() } else { t!("prochaine exécution : {next}", "next run: {next}") };
     let text = crate::backend::read_unit(file).unwrap_or_default();
     let service = target(file.strip_suffix(".timer").unwrap_or(file), &Unit::parse(&text));
     let name = service.strip_suffix(".service").unwrap_or(&service);
@@ -200,9 +206,9 @@ pub fn summary(file: &str) -> String {
             && !unit.get("Install", "WantedBy").is_empty()
     });
     if active {
-        format!("attention, {name} tourne déjà : sans effet tant qu'il est actif")
+        t!("attention, {name} tourne déjà : sans effet tant qu'il est actif", "warning, {name} is already running: no effect while it is active")
     } else if at_boot {
-        format!("{next} — attention, {name} se lance aussi au boot")
+        t!("{next} — attention, {name} se lance aussi au boot", "{next} — warning, {name} also starts at boot")
     } else {
         next
     }
@@ -213,15 +219,15 @@ pub fn action(r: &Resource, verb: &str) -> Result<String, String> {
     match verb {
         "enable" => {
             run("systemctl", &["--user", "enable", "--now", &file])?;
-            Ok(format!("{} activé, {}", r.name, summary(&file)))
+            Ok(t!("{} activé, {}", "{} enabled, {}", r.name, summary(&file)))
         }
         "disable" => {
             run("systemctl", &["--user", "disable", "--now", &file])?;
-            Ok(format!("{} suspendu", r.name))
+            Ok(t!("{} suspendu", "{} suspended", r.name))
         }
         _ => {
             run("systemctl", &["--user", "--no-block", "start", &r.real])?;
-            Ok(format!("Exécution de {} demandée", r.used_by.join("")))
+            Ok(t!("Exécution de {} demandée", "Run of {} requested", r.used_by.join("")))
         }
     }
 }
@@ -233,7 +239,7 @@ pub fn delete(r: &Resource) -> Result<String, String> {
     forget_last_run(&file);
     remove_unit(&file)?;
     reload()?;
-    Ok(format!("{} supprimé", r.name))
+    Ok(t!("{} supprimé", "{} deleted", r.name))
 }
 
 #[cfg(test)]
