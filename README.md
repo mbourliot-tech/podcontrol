@@ -107,8 +107,10 @@ un superviseur connecté en SSH. Une clé SSH peut être limitée à ces command
 
 ## Superviseur
 
+![Superviseur, avec des données fictives](docs/supervisor.png)
+
 `podcontrol-supervisor` montre plusieurs machines dans une page web, en lecture seule, à travers SSH. Il tourne sous
-Windows ; la version Linux reste à essayer. Détails, en anglais : [docs/supervisor.md](docs/supervisor.md).
+Windows, dans une icône près de l'horloge, et prévient par une notification ; la version Linux reste à essayer. Détails, en anglais : [docs/supervisor.md](docs/supervisor.md).
 
 ## Où sont les fichiers
 

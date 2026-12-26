@@ -109,8 +109,10 @@ supervisor connected over SSH. An SSH key can be restricted to these commands. S
 
 ## Supervisor
 
-`podcontrol-supervisor` shows several machines in one web page, read-only, over SSH. It runs on Windows; the Linux
-version has not been tried yet. See [docs/supervisor.md](docs/supervisor.md).
+![Supervisor, with example data](docs/supervisor.en.png)
+
+`podcontrol-supervisor` shows several machines in one web page, read-only, over SSH. It runs on Windows, in an icon
+near the clock, and warns you with a notification; the Linux version has not been tried yet. See [docs/supervisor.md](docs/supervisor.md).
 
 ## Where the files are
 

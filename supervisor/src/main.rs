@@ -1,8 +1,12 @@
 //! Superviseur : une page web qui surveille plusieurs machines podcontrol à travers SSH, en lecture seule.
 //! La page n'est servie qu'à cette machine (127.0.0.1).
+// Pas de fenêtre de terminal : sous Windows, le programme vit dans une icône près de l'horloge.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod fleet;
 mod ssh;
+#[cfg(windows)]
+mod tray;
 mod web;
 
 use std::path::{Path, PathBuf};
@@ -46,7 +50,7 @@ fn create_private(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn open_browser(url: &str) {
+pub fn open_browser(url: &str) {
     let (program, args): (&str, &[&str]) =
         if cfg!(windows) { ("rundll32", &["url.dll,FileProtocolHandler", url]) } else { ("xdg-open", &[url]) };
     let _ = Command::new(program).args(args).spawn();
@@ -54,6 +58,8 @@ fn open_browser(url: &str) {
 
 #[tokio::main]
 async fn main() {
+    #[cfg(windows)]
+    tray::attach_console();
     let (mut port, mut data, mut browser) = (8095u16, data_dir(), true);
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -74,7 +80,7 @@ async fn main() {
             if browser {
                 open_browser(&url);
             }
-            exit(1);
+            exit(0);
         }
         Err(e) => fail(&format!("{url}: {e}")),
     };
@@ -82,18 +88,19 @@ async fn main() {
         fail(&format!("{}: {e}", data.display()));
     }
     let fleet = fleet::Fleet::load(data.clone()).unwrap_or_else(|e| fail(&e));
-    let app = web::App::new(fleet, data, port);
+    let app = web::App::new(fleet, data.clone(), port);
 
     println!("podcontrol-supervisor {}\n\n  {url}\n", env!("CARGO_PKG_VERSION"));
-    let mut page = url;
     if let Some(code) = app.setup_code() {
         println!("  First start, setup code: {code}\n");
-        page = format!("{page}#setup={code}");
     }
-    println!("Keep this window open. Ctrl+C to stop.");
     if browser {
-        open_browser(&page);
+        open_browser(&app.page());
     }
+    #[cfg(windows)]
+    tray::start(app.clone(), data);
+    #[cfg(not(windows))]
+    println!("Ctrl+C to stop.");
     if let Err(e) = axum::serve(listener, web::router(app)).await {
         fail(&e.to_string());
     }
@@ -105,5 +112,9 @@ fn usage() -> ! {
 
 fn fail(message: &str) -> ! {
     eprintln!("{message}");
+    #[cfg(windows)]
+    if !std::io::IsTerminal::is_terminal(&io::stderr()) {
+        tray::show_error(message);
+    }
     exit(1)
 }

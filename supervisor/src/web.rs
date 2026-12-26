@@ -24,7 +24,7 @@ const SESSION: u64 = 12 * 3600;
 const MIN_PASSWORD: usize = 10;
 
 pub struct App {
-    fleet: Arc<Fleet>,
+    pub fleet: Arc<Fleet>,
     data: PathBuf,
     port: u16,
     /// « sel:empreinte » du mot de passe, vide avant le premier réglage.
@@ -61,6 +61,12 @@ impl App {
     /// voit la fenêtre du programme.
     pub fn setup_code(&self) -> Option<&str> {
         self.password.lock().unwrap().is_empty().then_some(&self.setup)
+    }
+
+    /// Adresse de la page, avec le code tant que le mot de passe n'est pas choisi.
+    pub fn page(&self) -> String {
+        let code = self.setup_code().map(|c| format!("#setup={c}")).unwrap_or_default();
+        format!("http://127.0.0.1:{}/{code}", self.port)
     }
 
     fn is_open(&self, token: &str) -> bool {

@@ -1,5 +1,7 @@
 # Supervisor
 
+![Supervisor, with example data](supervisor.en.png)
+
 `podcontrol-supervisor` shows several podcontrol machines in one web page, read-only. It runs on Windows and is meant
 to run on Linux too (it compiles there, but has not been tried yet).
 
@@ -10,6 +12,14 @@ podcontrol-supervisor [--port N] [--data DIR] [--no-browser]
 
 The page opens at <http://127.0.0.1:8095/> and is only served to the computer the supervisor runs on. The first start
 asks you to choose a password.
+
+## On Windows
+
+There is no window: the supervisor lives in an icon near the clock, whose top block turns red when something is wrong.
+Click it to open the page; right-click for the menu: open, notifications, start with Windows (off by default), quit.
+
+Windows notifications tell you, even with the page closed, when a container fails, stops by itself or recovers, when a
+machine is unreachable or back, and when a disk is almost full. Events that come together make a single notification.
 
 ## Adding a machine
 

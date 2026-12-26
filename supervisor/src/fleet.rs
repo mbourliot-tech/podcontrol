@@ -235,6 +235,19 @@ impl Fleet {
         json!({"machines": machines, "events": *self.events.lock().unwrap()})
     }
 
+    /// (machines en ligne, machines, problèmes).
+    #[cfg(windows)]
+    pub fn summary(&self) -> (usize, usize, usize) {
+        let machines = self.machines();
+        let problems = |m: &Machine| match m.link {
+            "online" => m.containers.values().filter(|c| c["failed"] == true).count() + usize::from(m.disk_full),
+            "offline" => 1,
+            _ => 0,
+        };
+        let online = machines.values().filter(|m| m.link == "online").count();
+        (online, machines.len(), machines.values().map(problems).sum())
+    }
+
     fn publish(&self, message: Value) {
         // Une erreur veut seulement dire qu'aucune page n'est ouverte.
         let _ = self.news.send(message.to_string().into());
