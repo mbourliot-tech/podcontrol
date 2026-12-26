@@ -118,7 +118,7 @@ act on a container. The supervisor uses them, with an SSH key restricted to thes
 ![Supervisor, with example data](docs/supervisor.en.png)
 
 `podcontrol-supervisor` shows several machines in one web page, over SSH, with 7 days of curves. It runs on Windows,
-in an icon near the clock, and warns you with a notification, or on Linux, as a service without root. It can read logs,
+in an icon near the clock, and warns you with a notification, or on Linux, as a service without root. It can also send its alerts to ntfy, Discord, Slack or a webhook. It can read logs,
 start, stop and restart, only if the machine allows it. See [docs/supervisor.md](docs/supervisor.md).
 
 ## Where the files are

@@ -3,6 +3,7 @@
 // Pas de fenêtre de terminal : sous Windows, le programme vit dans une icône près de l'horloge.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod alerts;
 mod fleet;
 mod network;
 #[cfg(target_os = "linux")]
@@ -123,6 +124,7 @@ async fn main() {
     if let Some(code) = app.setup_code() {
         println!("  First start, setup code: {code}\n");
     }
+    alerts::start(&app.fleet, app.alerts.clone());
     if browser {
         open_browser(&app.page());
     }

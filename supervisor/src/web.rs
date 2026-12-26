@@ -1,5 +1,6 @@
 //! Page web et connexion par mot de passe.
 
+use crate::alerts::Alerts;
 use crate::fleet::{Edit, Fleet, now};
 use crate::network::{self, Network};
 use crate::{hex, random_hex, replace_file};
@@ -30,6 +31,7 @@ pub struct App {
     data: PathBuf,
     pub port: u16,
     pub network: Network,
+    pub alerts: Arc<Alerts>,
     /// « sel:empreinte » du mot de passe, vide avant le premier réglage.
     password: Mutex<String>,
     setup: String,
@@ -58,6 +60,7 @@ impl App {
         Arc::new(App {
             fleet,
             network: Network::new(data.clone(), port),
+            alerts: Arc::new(Alerts::new(data.clone())),
             data,
             port,
             password: Mutex::new(password),
@@ -149,6 +152,7 @@ pub fn router(app: Arc<App>, remote: bool) -> Router {
         .route("/api/logout", post(logout))
         .route("/api/password", post(change_password))
         .route("/api/network", get(|State(app): Shared| async move { Json(app.network.state()) }).post(set_network))
+        .route("/api/alerts", get(|State(app): Shared| async move { Json(app.alerts.state()) }).post(set_alerts))
         .route("/api/state", get(|State(app): Shared| async move { Json(app.fleet.state()) }))
         .route("/api/news", get(news))
         .route("/api/machines", post(add))
@@ -254,6 +258,16 @@ async fn logout(State(app): Shared, headers: HeaderMap) -> Json<Value> {
 async fn set_network(State(app): Shared, Json(body): Json<Value>) -> Result<Json<Value>, Failure> {
     let done = network::set(&app, body["on"] == true).await;
     done.map(|_| Json(app.network.state())).map_err(|e| failure(StatusCode::INTERNAL_SERVER_ERROR, "failed", &e.to_string()))
+}
+
+/// Enregistre l'adresse des alertes après un essai, la retire si elle est vide, ou refait un essai si elle manque.
+async fn set_alerts(State(app): Shared, Json(body): Json<Value>) -> Result<Json<Value>, Failure> {
+    let done = match body["url"].as_str().map(str::trim) {
+        None => app.alerts.test().await,
+        Some("") => app.alerts.clear(),
+        Some(url) => app.alerts.set(url, body["fr"] == true).await,
+    };
+    done.map(|_| Json(app.alerts.state())).map_err(|e| failure(StatusCode::BAD_REQUEST, if e.is_empty() { "alert-address" } else { "alert-failed" }, &e))
 }
 
 /// Nouvelles en continu, jusqu'à la fin de la session.

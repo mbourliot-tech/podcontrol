@@ -46,7 +46,7 @@ tunnel to use instead.
 - **Remove**: `~/.local/bin/podcontrol-supervisor uninstall`. Settings and keys stay in `~/.local/state/podcontrol-supervisor`.
 - **Forgotten password**: delete the `password` file in that folder, then run `install` again.
 
-There are no desktop notifications on Linux.
+There are no desktop notifications on Linux: use [alerts](#alerts).
 
 ## Adding a machine
 
@@ -118,6 +118,21 @@ Beyond 2 hours, curves show averages over 5 minutes. Light and dark themes, Fren
 One SSH connection per machine stays open and only carries changes and measurements, compressed. After a cut, the
 supervisor tries again after 5 seconds, then less and less often, up to about every minute.
 
+## Alerts
+
+"Settings" can send a message to ntfy, Discord, Slack or any webhook for the same events as the Windows notifications, even
+with the page closed: failures and recoveries of containers and machines, disks almost full. Choose the address, a test message
+is sent, and the address is saved if it was accepted.
+
+- Events that come together make a single message.
+- If a message cannot be sent, the supervisor tries again for 6 hours. "Settings" shows the last error.
+- The address works like a password: the page only shows its beginning. On ntfy.sh, anyone who knows the topic can read the
+  messages, which contain the names of your machines and containers.
+- If the supervisor itself stops, nothing is sent. podcontrol can send its own alerts from each machine; with the same address,
+  you would receive some of them twice.
+
+This needs `curl`, included in Windows.
+
 ## Files
 
 In `%LOCALAPPDATA%\podcontrol-supervisor` on Windows, `~/.local/state/podcontrol-supervisor` on Linux:
@@ -128,5 +143,6 @@ In `%LOCALAPPDATA%\podcontrol-supervisor` on Windows, `~/.local/state/podcontrol
 | `keys/` | private SSH keys and known identities of the machines: keep it private |
 | `password` | Argon2 hash of the password. Delete it and restart to choose a new one |
 | `events.jsonl` | events and actions |
+| `alerts.json` | address of the alerts: keep it private |
 | `network`, `tls.crt`, `tls.key` | access from the local network and its certificate: keep the key private |
 | `history/` | 7 days of averages for each machine |

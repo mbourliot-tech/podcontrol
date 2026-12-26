@@ -1,6 +1,7 @@
 'use strict';
 const TEXT = {
   fr: {
+    alerts: 'Alertes sur votre téléphone ou votre messagerie', alertsWhat: 'Un message part quand un conteneur ou une machine tombe en panne ou revient, et quand un disque est presque plein, même si cette page est fermée.', alertsUrl: 'Adresse ntfy, Discord, Slack ou webhook', alertsHint: 'Par exemple https://ntfy.sh/ suivi d\'un nom long et difficile à deviner : ceux qui le connaissent peuvent lire vos alertes.', alertsOn: 'Envoyées vers', alertsSave: 'Essayer et enregistrer', alertsTest: 'Envoyer un essai', alertsOff: 'Ne plus envoyer', alertsSent: 'Essai envoyé', alertsFail: 'Le dernier envoi a échoué :',
     settings: 'Réglages', network: 'Accès depuis le réseau local', netOff: 'Coupé : la page ne s\'ouvre que sur ce PC.', netOn: 'Ouvert : la page s\'ouvre aussi depuis les autres appareils de votre réseau, à cette adresse :', netWho: 'La connexion est chiffrée et les adresses d\'Internet sont refusées. Toute personne du réseau qui a votre mot de passe aura les mêmes droits que vous.', netFire: 'Windows peut demander une autorisation : acceptez pour les réseaux privés. Si la page ne s\'ouvre pas depuis un autre appareil, vérifiez dans les paramètres de Windows que votre réseau est classé « privé ».', netWarn: 'La première fois, le navigateur affiche un avertissement : c\'est normal, le certificat est fait par ce programme. Avant de continuer, vérifiez dans le navigateur que son empreinte SHA-256 est celle-ci :', netOpen: 'Ouvrir au réseau local', netClose: 'Couper l\'accès', netHere: 'Se règle seulement sur la machine du superviseur. Sous Linux : podcontrol-supervisor install', netFail: 'Ouverture impossible :',
     alive: 'En marche', dead: 'Ne répond plus', aliveText: 'Le superviseur fonctionne. Dernier signe de vie :', deadText: 'Aucun signe de vie du superviseur depuis :',
     group: 'Groupe (facultatif)', groupHint: 'production, essais, client…', allGroups: 'Toutes', noGroup: 'Sans groupe', groups: 'Groupes', manyOffline: n => n + ' machines injoignables', manyOnline: n => n + ' machines revenues',
@@ -36,13 +37,14 @@ const TEXT = {
     step2: '2. Autoriser le superviseur', step2Text: 'Sur la machine, avec le compte', step2Text2: ', lancez cette commande. Cette clé peut seulement lire l\'état : ni terminal, ni logs, ni action. Vous pourrez autoriser les logs et les actions plus tard.',
     confirm: 'C\'est fait, commencer', testing: 'Essai de l\'accès…',
     first: 'La machine refuse encore la clé. Lancez d\'abord la commande de l\'étape 2 avec le bon compte, puis recommencez.',
-    errors: { password: 'Mot de passe refusé.', code: 'Ce code n\'est pas le bon : ouvrez la page depuis l\'icône près de l\'horloge, il se remplit tout seul.', short: 'Mot de passe trop court.', invalid: 'Adresse, port ou compte non valable.', duplicate: 'Cette machine est déjà dans la liste.', unreachable: 'Machine injoignable.', failed: 'Échec.', network: 'Le superviseur ne répond pas.', 'no-key': 'Ce fichier de clé n\'existe pas sur ce PC. Indiquez un chemin complet.', 'logs-not-allowed': 'La machine n\'autorise pas la lecture des logs.', 'actions-not-allowed': 'La machine n\'autorise pas les actions.', 'unknown-container': 'Ce conteneur n\'existe plus.', 'bad-request': 'podcontrol est trop ancien sur cette machine.' },
+    errors: { password: 'Mot de passe refusé.', code: 'Ce code n\'est pas le bon : ouvrez la page depuis l\'icône près de l\'horloge, il se remplit tout seul.', short: 'Mot de passe trop court.', invalid: 'Adresse, port ou compte non valable.', duplicate: 'Cette machine est déjà dans la liste.', unreachable: 'Machine injoignable.', failed: 'Échec.', 'alert-address': 'Indiquez une adresse complète, qui commence par https://', 'alert-failed': 'Le message n\'est pas parti.', network: 'Le superviseur ne répond pas.', 'no-key': 'Ce fichier de clé n\'existe pas sur ce PC. Indiquez un chemin complet.', 'logs-not-allowed': 'La machine n\'autorise pas la lecture des logs.', 'actions-not-allowed': 'La machine n\'autorise pas les actions.', 'unknown-container': 'Ce conteneur n\'existe plus.', 'bad-request': 'podcontrol est trop ancien sur cette machine.' },
     causes: { unreachable: 'pas de réponse en SSH', denied: 'clé refusée : la machine n\'autorise pas le superviseur', identity: 'l\'identité de la machine a changé : réinstallée, ou une autre machine répond à sa place', 'no-podcontrol': 'podcontrol absent de la machine', protocol: 'version de podcontrol incompatible', 'bad-answer': 'réponse incomprise', silent: 'plus aucune nouvelle', closed: 'connexion coupée', refused: 'demande refusée par podcontrol', 'no-ssh': 'ssh introuvable sur cet ordinateur' },
     kinds: { identity: 'nouvelle identité à vérifier', start: 'lancé depuis le superviseur', stop: 'arrêté depuis le superviseur', restart: 'relancé depuis le superviseur', 'action-failed': ': l\'action demandée a échoué', offline: 'machine injoignable', online: 'machine revenue', failed: 'en échec', recovered: 'rétabli', restarted: 's\'est arrêté seul, relancé par systemd', 'disk-full': 'disque presque plein', 'disk-ok': 'disque revenu à la normale' },
     states: { active: 'actif', running: 'actif', failed: 'en échec', inactive: 'arrêté', exited: 'arrêté', created: 'créé', paused: 'en pause', activating: 'démarrage', deactivating: 'arrêt en cours', 'auto-restart': 'relance…', 'not-found': 'introuvable' },
     units: ['s', 'min', 'h', 'j'],
   },
   en: {
+    alerts: 'Alerts on your phone or chat', alertsWhat: 'A message is sent when a container or a machine fails or recovers, and when a disk is almost full, even if this page is closed.', alertsUrl: 'ntfy, Discord, Slack or webhook address', alertsHint: 'For example https://ntfy.sh/ followed by a long name that is hard to guess: anyone who knows it can read your alerts.', alertsOn: 'Sent to', alertsSave: 'Test and save', alertsTest: 'Send a test', alertsOff: 'Stop sending', alertsSent: 'Test sent', alertsFail: 'The last message could not be sent:',
     settings: 'Settings', network: 'Access from the local network', netOff: 'Off: the page only opens on this PC.', netOn: 'On: the page also opens from the other devices of your network, at this address:', netWho: 'The connection is encrypted and Internet addresses are refused. Anyone on the network who has your password will have the same rights as you.', netFire: 'Windows may ask for a permission: accept for private networks. If the page does not open from another device, check in the Windows settings that your network is set to "private".', netWarn: 'The first time, the browser shows a warning: this is normal, the certificate is made by this program. Before you continue, check in the browser that its SHA-256 fingerprint is this one:', netOpen: 'Open to the local network', netClose: 'Turn off access', netHere: 'Can only be changed on the supervisor\'s machine. On Linux: podcontrol-supervisor install', netFail: 'Could not open:',
     alive: 'Running', dead: 'Not responding', aliveText: 'The supervisor is running. Last sign of life:', deadText: 'No sign of life from the supervisor since:',
     group: 'Group (optional)', groupHint: 'production, tests, client…', allGroups: 'All', noGroup: 'No group', groups: 'Groups', manyOffline: n => n + ' machines unreachable', manyOnline: n => n + ' machines back',
@@ -78,7 +80,7 @@ const TEXT = {
     step2: '2. Authorize the supervisor', step2Text: 'On the machine, with the account', step2Text2: ', run this command. This key can only read the state: no terminal, no logs, no action. You can allow logs and actions later.',
     confirm: 'Done, start', testing: 'Testing access…',
     first: 'The machine still refuses the key. First run the command of step 2 with the right account, then try again.',
-    errors: { password: 'Wrong password.', code: 'Wrong code: open the page from the icon near the clock, it is filled in for you.', short: 'Password too short.', invalid: 'Invalid address, port or account.', duplicate: 'This machine is already in the list.', unreachable: 'Machine unreachable.', failed: 'Failed.', network: 'The supervisor is not answering.', 'no-key': 'This key file does not exist on this PC. Enter a full path.', 'logs-not-allowed': 'The machine does not allow reading logs.', 'actions-not-allowed': 'The machine does not allow actions.', 'unknown-container': 'This container no longer exists.', 'bad-request': 'podcontrol is too old on this machine.' },
+    errors: { password: 'Wrong password.', code: 'Wrong code: open the page from the icon near the clock, it is filled in for you.', short: 'Password too short.', invalid: 'Invalid address, port or account.', duplicate: 'This machine is already in the list.', unreachable: 'Machine unreachable.', failed: 'Failed.', 'alert-address': 'Enter a full address, starting with https://', 'alert-failed': 'The message was not sent.', network: 'The supervisor is not answering.', 'no-key': 'This key file does not exist on this PC. Enter a full path.', 'logs-not-allowed': 'The machine does not allow reading logs.', 'actions-not-allowed': 'The machine does not allow actions.', 'unknown-container': 'This container no longer exists.', 'bad-request': 'podcontrol is too old on this machine.' },
     causes: { unreachable: 'no answer over SSH', denied: 'key refused: the machine does not authorize the supervisor', identity: 'the machine\'s identity has changed: reinstalled, or another machine is answering instead', 'no-podcontrol': 'podcontrol is not on the machine', protocol: 'incompatible podcontrol version', 'bad-answer': 'answer not understood', silent: 'no more news', closed: 'connection closed', refused: 'request refused by podcontrol', 'no-ssh': 'ssh not found on this computer' },
     kinds: { identity: 'new identity to check', start: 'started from the supervisor', stop: 'stopped from the supervisor', restart: 'restarted from the supervisor', 'action-failed': ': the requested action failed', offline: 'machine unreachable', online: 'machine back', failed: 'failed', recovered: 'recovered', restarted: 'stopped by itself, restarted by systemd', 'disk-full': 'disk almost full', 'disk-ok': 'disk back to normal' },
     states: {},
@@ -605,6 +607,23 @@ function renewDialog(m) {
     return () => trustDialog(renewed);
   });
 }
+/* Adresse des alertes : elle vaut un mot de passe, le superviseur n'en renvoie que le début. */
+function alertsBox() {
+  const box = h('div', { id: 'alerts' }), error = h('p', { class: 'error', role: 'alert' });
+  const send = body => async e => {
+    e.preventDefault(); const go = e.submitter || e.target; go.disabled = true; error.textContent = '';
+    try { show(await api('POST', 'alerts', body(e.target))); if (body(e.target).url !== '') toast(T.alertsSent); } catch (x) { error.textContent = explain(x); }
+    go.disabled = false;
+  };
+  const show = a => {
+    box.replaceChildren(h('p', { class: 'soft' }, T.alertsWhat), ...(a.host
+      ? [h('p', {}, T.alertsOn + ' ', h('b', {}, a.host)), h('div', { class: 'tools' }, h('button', { onclick: send(() => ({ url: '' })) }, T.alertsOff), h('button', { onclick: send(() => ({})) }, T.alertsTest))]
+      : [h('form', { onsubmit: send(f => ({ url: f.elements.url.value, fr: lang === 'fr' })) }, field(T.alertsUrl, { name: 'url', required: true, autocomplete: 'off', spellcheck: 'false', maxlength: 1000 }), h('p', { class: 'soft' }, T.alertsHint), h('button', {}, T.alertsSave))]));
+    error.textContent = a.host && a.error ? T.alertsFail + ' ' + a.error : '';
+  };
+  api('GET', 'alerts').then(show, x => error.textContent = explain(x));
+  return [box, error];
+}
 async function settingsDialog() {
   const box = h('div'), error = h('p', { class: 'error', role: 'alert' });
   const show = n => {
@@ -614,7 +633,7 @@ async function settingsDialog() {
       local ? h('button', { class: n.on ? null : 'main', id: 'network', onclick: change(!n.on) }, n.on ? T.netClose : T.netOpen) : h('p', { class: 'soft' }, T.netHere));
     error.textContent = n.error ? T.netFail + ' ' + n.error : '';
   };
-  const d = dialog(T.settings, h('h3', {}, T.network), box, error, h('h3', {}, T.password), h('button', { onclick: () => { d.close(); passwordDialog(); } }, T.changePassword), h('div', { class: 'actions' }, h('button', { onclick: closeOf }, T.close)));
+  const d = dialog(T.settings, h('h3', {}, T.alerts), alertsBox(), h('h3', {}, T.network), box, error, h('h3', {}, T.password), h('button', { onclick: () => { d.close(); passwordDialog(); } }, T.changePassword), h('div', { class: 'actions' }, h('button', { onclick: closeOf }, T.close)));
   try { show(await api('GET', 'network')); } catch (x) { error.textContent = explain(x); }
 }
 function passwordDialog() {

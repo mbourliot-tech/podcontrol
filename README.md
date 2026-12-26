@@ -117,7 +117,7 @@ sur un conteneur. C'est ce qu'utilise le superviseur, avec une clé SSH limitée
 
 `podcontrol-supervisor` montre plusieurs machines dans une page web, à travers SSH, avec 7 jours de courbes. Il tourne
 sous Windows, dans une icône près de l'horloge, et prévient par une notification, ou sous Linux, comme un
-service sans root.
+service sans root. Il peut aussi envoyer ses alertes vers ntfy, Discord, Slack ou un webhook.
 Il peut lire les logs, lancer, arrêter et relancer, seulement si la machine l'autorise. Détails, en anglais : [docs/supervisor.md](docs/supervisor.md).
 
 ## Où sont les fichiers
