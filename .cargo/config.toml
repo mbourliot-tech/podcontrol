@@ -1,6 +1,2 @@
-[build]
-# Hors du dossier kDrive, pour ne pas synchroniser les fichiers de compilation.
-target-dir = "C:/Users/miche/AppData/Local/podcontrol-target"
-
 [target.x86_64-unknown-linux-musl]
 linker = "rust-lld"
