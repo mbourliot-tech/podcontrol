@@ -4,7 +4,7 @@ use crate::ssh::{self, Target};
 use crate::{random_hex, replace_file};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
@@ -24,6 +24,8 @@ const MAX_EVENTS: usize = 500;
 /// Un conteneur qui redémarre en boucle n'est signalé qu'une fois pendant cette durée.
 const REPEAT: u64 = 600;
 const DISK_LIMIT: f64 = 90.0;
+/// Mesures gardées par machine : environ 2 heures.
+const MAX_HISTORY: usize = 240;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Config {
@@ -55,6 +57,8 @@ struct Machine {
     /// Derniers éléments reçus, gardés quand la machine devient injoignable.
     info: Map<String, Value>,
     containers: Map<String, Value>,
+    /// Mesures passées : (heure, cpu en %, mémoire en %).
+    history: VecDeque<(u64, f64, f64)>,
     /// Absence déjà signalée dans les événements.
     reported: bool,
     disk_full: bool,
@@ -72,6 +76,7 @@ impl Machine {
             since: now(),
             info: Map::new(),
             containers: Map::new(),
+            history: VecDeque::new(),
             reported: false,
             disk_full: false,
             restarted: HashMap::new(),
@@ -128,6 +133,7 @@ impl Machine {
             }
             _ => return events,
         }
+        self.remember();
         if let Some(disk) = self.info.get("machine").and_then(|m| m["disk"].as_f64()) {
             let full = disk > DISK_LIMIT;
             if full != self.disk_full {
@@ -136,6 +142,20 @@ impl Machine {
             self.disk_full = full;
         }
         events
+    }
+
+    /// Ajoute la dernière mesure à l'historique, si elle est nouvelle.
+    fn remember(&mut self) {
+        let (Some(time), Some(machine)) = (self.info.get("time").and_then(Value::as_u64), self.info.get("machine")) else { return };
+        let (cpu, used, total) = (machine["cpu"].as_f64(), machine["mem_used"].as_f64(), machine["mem_total"].as_f64());
+        let (Some(cpu), Some(used), Some(total)) = (cpu, used, total) else { return };
+        if self.history.back().is_some_and(|last| last.0 >= time) {
+            return;
+        }
+        if self.history.len() >= MAX_HISTORY {
+            self.history.pop_front();
+        }
+        self.history.push_back((time, cpu, (used / total.max(1.0) * 1000.0).round() / 10.0));
     }
 
     fn compare(&mut self, new: &Map<String, Value>) -> Vec<(&'static str, String)> {
@@ -204,8 +224,14 @@ impl Fleet {
         self.machines.lock().unwrap()
     }
 
+    /// Tout, historique compris. Les nouvelles suivantes ne le répètent pas : la page le prolonge.
     pub fn state(&self) -> Value {
-        let machines: Vec<Value> = self.machines().values().map(Machine::view).collect();
+        let full = |m: &Machine| {
+            let mut view = m.view();
+            view["history"] = json!(m.history);
+            view
+        };
+        let machines: Vec<Value> = self.machines().values().map(full).collect();
         json!({"machines": machines, "events": *self.events.lock().unwrap()})
     }
 
@@ -465,6 +491,12 @@ mod tests {
         assert!(m.receive(json!({"type": "change", "changed": {"quadlet/a": container(false, 2)}, "removed": []})).is_empty());
 
         assert_eq!(m.receive(json!({"type": "metrics", "machine": {"disk": 95}})), vec![("disk-full", "95 %".to_string())]);
+        // Une mesure déjà connue n'est pas répétée dans l'historique.
+        for time in [100, 100, 130] {
+            m.receive(json!({"type": "metrics", "time": time, "machine": {"cpu": 5.0, "mem_used": 1, "mem_total": 4}}));
+        }
+        assert_eq!(m.history, [(100, 5.0, 25.0), (130, 5.0, 25.0)]);
+
         assert!(m.receive(json!({"type": "future", "x": 1})).is_empty());
         assert!(m.receive(json!([1, 2])).is_empty());
     }

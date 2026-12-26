@@ -1,11 +1,15 @@
 'use strict';
 const TEXT = {
   fr: {
-    title: 'podcontrol superviseur', machines: 'machines', containers: 'conteneurs', events: 'événements', detail: 'détail',
+    role: 'Superviseur', fine: 'Tout fonctionne', fineText: 'Aucune machine ni aucun conteneur en panne.', look: n => n > 1 ? n + ' points à regarder' : '1 point à regarder', more: n => 'et ' + n + ' de plus',
+    machinesUp: 'Machines en ligne', containersUp: 'Conteneurs actifs', day: 'Événements sur 24 heures', offlineN: 'injoignable', pendingN: 'en attente', failedN: 'en échec', stoppedN: 'arrêté', activeN: 'actif', unknownN: 'sans nouvelles',
+    cards: 'Cartes', list: 'Liste', theme: 'Changer de thème', back: 'Toutes les machines', processor: 'Processeur', values: 'Voir les valeurs', time: 'Heure', ago: d => 'il y a ' + d, now: 'maintenant', first1: 'Aucune machine pour l\'instant',
+    drawing: 'La courbe se dessine au fil des mesures, une toutes les 30 secondes.', connected: 'Connectée depuis', cores: n => n + ' cœurs', about: 'Machine',
+    title: 'podcontrol superviseur', machines: 'Machines', containers: 'Conteneurs', events: 'Événements',
     online: 'en ligne', offline: 'injoignable', connecting: 'connexion…', pending: 'à autoriser', trouble: 'en échec', full: 'disque plein',
-    state: 'état', name: 'nom', cpu: 'cpu', mem: 'mémoire', disk: 'disque', since: 'depuis', type: 'type', image: 'image', ports: 'ports', restarts: 'relances', load: 'charge', address: 'adresse', version: 'version', key: 'empreinte',
+    state: 'État', name: 'Nom', mem: 'Mémoire', disk: 'Disque', image: 'Image', ports: 'Ports', restarts: 'Relances', load: 'Charge', address: 'Adresse', version: 'Version',
     add: 'Ajouter une machine', filter: 'Filtrer par nom, adresse ou conteneur', logout: 'Se déconnecter', lang: 'English',
-    empty: 'Aucune machine. Ajoutez la première : il faut podcontrol installé dessus et un accès SSH à son compte.',
+    empty: 'Ajoutez la première : il faut podcontrol installé dessus et un accès SSH à son compte.',
     none: 'Aucun conteneur sur ce compte.', nomatch: 'Aucune machine ne correspond.', noevent: 'Rien à signaler.', stale: 'Dernières valeurs reçues avant la coupure.',
     lost: 'Le superviseur ne répond plus. Nouvel essai en cours…',
     password: 'Mot de passe', again: 'Le même, encore une fois', login: 'Se connecter', setup: 'Choisir le mot de passe', save: 'Enregistrer',
@@ -26,11 +30,15 @@ const TEXT = {
     units: ['s', 'min', 'h', 'j'],
   },
   en: {
-    title: 'podcontrol supervisor', machines: 'machines', containers: 'containers', events: 'events', detail: 'details',
+    role: 'Supervisor', fine: 'Everything is running', fineText: 'No machine or container is down.', look: n => n > 1 ? n + ' things to look at' : '1 thing to look at', more: n => 'and ' + n + ' more',
+    machinesUp: 'Machines online', containersUp: 'Containers running', day: 'Events over 24 hours', offlineN: 'unreachable', pendingN: 'waiting', failedN: 'failed', stoppedN: 'stopped', activeN: 'running', unknownN: 'no news',
+    cards: 'Cards', list: 'List', theme: 'Change theme', back: 'All machines', processor: 'Processor', values: 'Show values', time: 'Time', ago: d => d + ' ago', now: 'now', first1: 'No machine yet',
+    drawing: 'The curve is drawn as measurements arrive, one every 30 seconds.', connected: 'Connected for', cores: n => n + ' cores', about: 'Machine',
+    title: 'podcontrol supervisor', machines: 'Machines', containers: 'Containers', events: 'Events',
     online: 'online', offline: 'unreachable', connecting: 'connecting…', pending: 'to authorize', trouble: 'failed', full: 'disk full',
-    state: 'state', name: 'name', cpu: 'cpu', mem: 'memory', disk: 'disk', since: 'since', type: 'type', image: 'image', ports: 'ports', restarts: 'restarts', load: 'load', address: 'address', version: 'version', key: 'fingerprint',
+    state: 'State', name: 'Name', mem: 'Memory', disk: 'Disk', image: 'Image', ports: 'Ports', restarts: 'Restarts', load: 'Load', address: 'Address', version: 'Version',
     add: 'Add a machine', filter: 'Filter by name, address or container', logout: 'Log out', lang: 'Français',
-    empty: 'No machine yet. Add the first one: it needs podcontrol installed and SSH access to its account.',
+    empty: 'Add the first one: it needs podcontrol installed and SSH access to its account.',
     none: 'No container in this account.', nomatch: 'No machine matches.', noevent: 'Nothing to report.', stale: 'Last values received before the connection was lost.',
     lost: 'The supervisor is not answering. Trying again…',
     password: 'Password', again: 'Same password again', login: 'Log in', setup: 'Choose the password', save: 'Save',
@@ -53,11 +61,12 @@ const TEXT = {
 };
 let lang = localStorage.getItem('lang') || (navigator.language.startsWith('fr') ? 'fr' : 'en');
 let T = TEXT[lang];
-const root = document.getElementById('root');
+const root = document.getElementById('root'), $ = id => document.getElementById(id);
 const machines = new Map();
-let events = [], selected = null, filter = '', source = null, minPassword = 10;
+let events = [], filter = '', source = null, minPassword = 10, view = null;
+if (localStorage.getItem('theme')) document.documentElement.dataset.theme = localStorage.getItem('theme');
 
-// Tout texte reçu passe par textContent : il n'est jamais lu comme du HTML.
+/* Outils. Tout texte reçu passe par textContent : il n'est jamais lu comme du HTML. */
 function h(tag, props = {}, ...children) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(props)) {
@@ -69,6 +78,18 @@ function h(tag, props = {}, ...children) {
   e.append(...children.flat(Infinity).filter(c => c != null));
   return e;
 }
+function svg(tag, props, ...children) {
+  const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(props)) e.setAttribute(k, v);
+  e.append(...children); return e;
+}
+const PATHS = {
+  good: 'M4 8.5l2.7 2.7L12 5.5', bad: 'M8 4v5M8 11.8v.2', off: 'M5 8h6', wait: 'M8 5v3.2l2 1.2M13.5 8a5.5 5.5 0 11-11 0 5.5 5.5 0 0111 0z',
+  back: 'M9.5 3.5L5 8l4.5 4.5', theme: 'M13 9.5A5.5 5.5 0 116.5 3 4.5 4.5 0 0013 9.5z', plus: 'M8 3.5v9M3.5 8h9',
+};
+const icon = name => svg('svg', { viewBox: '0 0 16 16', class: 'icon', 'aria-hidden': 'true' }, svg('path', { d: PATHS[name] }));
+const logo = () => svg('svg', { viewBox: '0 0 32 32', class: 'logo', 'aria-hidden': 'true' },
+  ...[[3, 17, 'a'], [17, 17, 'b'], [10, 4, 'c']].map(([x, y, c]) => svg('rect', { x, y, width: 12, height: 11, rx: 2.5, class: c })));
 
 async function api(method, path, body) {
   let answer;
@@ -86,39 +107,132 @@ function duration(seconds) {
   const s = Math.max(0, Math.round(seconds)), u = T.units;
   if (s < 60) return s + ' ' + u[0];
   if (s < 3600) return Math.floor(s / 60) + ' ' + u[1];
-  if (s < 86400) return Math.floor(s / 3600) + ' ' + u[2] + ' ' + Math.floor(s % 3600 / 60) + ' ' + u[1];
-  return Math.floor(s / 86400) + ' ' + u[3] + ' ' + Math.floor(s % 86400 / 3600) + ' ' + u[2];
+  if (s < 86400) return Math.floor(s / 3600) + ' ' + u[2];
+  return Math.floor(s / 86400) + ' ' + u[3];
 }
+const clock = t => new Date(t * 1000).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' });
+const moment = t => new Date(t * 1000).toLocaleString(lang, { dateStyle: 'medium', timeStyle: 'medium' });
 // Mêmes unités que podcontrol : 1024 pour la machine, 1000 pour les conteneurs (Podman).
-const size = (n, k = 1000) => n == null ? '' : n >= k ** 3 ? (n / k ** 3).toFixed(2) + ' G' : (n / k ** 2).toFixed(n < 10 * k ** 2 ? 1 : 0) + ' M';
-const NS = 'http://www.w3.org/2000/svg';
-function gauge(percent, title) {
-  if (percent == null) return h('span', { class: 'soft' }, '–');
-  const svg = document.createElementNS(NS, 'svg');
-  svg.setAttribute('viewBox', '0 0 64 8'); svg.setAttribute('aria-hidden', 'true');
-  for (const [name, width] of [['track', 64], ['fill', Math.min(100, Math.max(0, percent)) * .64]]) {
-    const r = document.createElementNS(NS, 'rect');
-    for (const [k, v] of Object.entries({ class: name, width, height: 8, rx: 2 })) r.setAttribute(k, v);
-    svg.append(r);
-  }
-  return h('span', { class: 'gauge' + (percent > 90 ? ' high' : ''), title }, svg, h('span', {}, Math.round(percent) + ' %'));
-}
+const size = (n, k = 1000) => n == null ? '–' : n >= k ** 3 ? (n / k ** 3).toFixed(2) + ' G' : (n / k ** 2).toFixed(n < 10 * k ** 2 ? 1 : 0) + ' M';
+const percent = n => n == null ? '–' : (n < 10 ? Math.round(n * 10) / 10 : Math.round(n)).toLocaleString(lang) + ' %';
 
 /* Lecture d'une machine */
-const list = m => Object.entries(m.containers).sort(([a, x], [b, y]) => (y.failed === true) - (x.failed === true) || a.localeCompare(b));
-const failing = m => list(m).filter(([, c]) => c.failed === true).length;
-const running = m => list(m).filter(([, c]) => c.state === 'active' || c.state === 'running').length;
+const RUNNING = ['active', 'running', 'activating', 'reloading', 'auto-restart'];
+const kindOf = c => c.failed === true ? 'bad' : RUNNING.includes(c.state) ? 'good' : 'off';
+const RANK = { bad: 0, wait: 1, good: 2, off: 2 };
+const list = m => Object.entries(m.containers).sort(([a, x], [b, y]) => RANK[kindOf(x)] - RANK[kindOf(y)] || a.localeCompare(b));
+const count = (m, kind) => Object.values(m.containers).filter(c => kindOf(c) === kind).length;
+const plural = (n, word) => lang === 'fr' && n > 1 && /(actif|arrêté|injoignable)$/.test(word) ? word + 's' : word;
+const short = id => id.replace(/^\w+\//, '');
+const full = m => m.link === 'online' && (m.info.machine?.disk ?? 0) > 90;
+const stateText = c => T.states[c.state] || String(c.state);
+const where = c => c.account + '@' + c.address + (c.port === 22 ? '' : ':' + c.port);
+const reason = m => (T.causes[m.cause] || m.cause) + (m.detail && !['closed', 'denied'].includes(m.cause) ? ' (' + m.detail + ')' : '');
 function health(m) {
-  if (m.link === 'offline') return ['bad', '✕', T.offline];
-  if (m.link !== 'online') return ['wait', '◌', T[m.link]];
-  if (failing(m)) return ['bad', '▲', failing(m) + ' ' + T.trouble];
-  if ((m.info.machine?.disk ?? 0) > 90) return ['bad', '▲', T.full];
-  return ['good', '●', T.online];
+  if (m.link === 'offline') return ['bad', T.offline];
+  if (m.link !== 'online') return ['wait', T[m.link]];
+  if (count(m, 'bad')) return ['bad', count(m, 'bad') + ' ' + T.failedN];
+  if (full(m)) return ['bad', T.full];
+  return ['good', T.online];
 }
-const state = ([kind, mark, text]) => h('span', { class: kind }, h('span', { class: 'mark', 'aria-hidden': 'true' }, mark), text);
-const memory = m => m.info.machine ? m.info.machine.mem_used / m.info.machine.mem_total * 100 : null;
+function problems() {
+  return [...machines.values()].flatMap(m => m.link === 'offline' ? [[m, T.offline]]
+    : m.link !== 'online' ? []
+    : [...list(m).filter(([, c]) => c.failed === true).map(([id]) => [m, short(id) + ' ' + T.kinds.failed]), ...(full(m) ? [[m, T.kinds['disk-full']]] : [])]);
+}
+// La page prolonge elle-même l'historique reçu à l'ouverture.
+function learn(m) {
+  const history = m.history || machines.get(m.config.id)?.history || [], x = m.info.machine, t = m.info.time;
+  if (!m.history && x && t > (history.at(-1)?.[0] ?? 0)) history.push([t, x.cpu, Math.round(x.mem_used / x.mem_total * 1000) / 10]);
+  m.history = history.slice(-240);
+  machines.set(m.config.id, m);
+}
+
+/* Éléments graphiques */
+const pill = ([kind, text]) => h('span', { class: 'pill ' + kind }, icon(kind), h('span', {}, text));
+function bar(value, max = 100, kind = '') {
+  const fill = h('i'); fill.style.width = Math.min(100, Math.max(0, value || 0) / max * 100) + '%';
+  return h('span', { class: 'bar ' + kind, 'aria-hidden': 'true' }, fill);
+}
+const diskBar = disk => bar(disk, 100, disk > 90 ? 'bad' : '');
+function split(parts) {
+  const shown = parts.filter(([n]) => n > 0);
+  return [h('div', { class: 'split', 'aria-hidden': 'true' }, shown.map(([n, kind, name]) => { const e = h('i', { class: kind, 'data-tip': n + ' ' + plural(n, name) }); e.style.flexGrow = n; return e; })),
+    h('div', { class: 'legend' }, shown.map(([n, kind, name]) => h('span', {}, h('i', { class: kind }), n + ' ' + plural(n, name))))];
+}
+// Un bloc par conteneur. La forme change avec l'état, pas seulement la couleur.
+function blocks(m) {
+  const known = m.link === 'online', all = list(m), label = all.length + ' ' + T.containers.toLowerCase();
+  return h('div', { class: 'blocks', role: 'img', 'aria-label': label }, all.slice(0, 60).map(([id, c]) => h('i', { class: known ? kindOf(c) : 'unknown', 'data-tip': short(id) + '\n' + (known ? stateText(c) : T.unknownN) })),
+    all.length > 60 ? h('small', {}, '+' + (all.length - 60)) : null);
+}
+const GAP = 100;
+/* Courbe d'une mesure en %. Petite : échelle fixe 0 à 100, pour comparer les machines. Grande : échelle ajustée. */
+function chart(series, name, big) {
+  const area = svg('path', { class: 'area' }), line = svg('path', { class: 'line' });
+  const grid = big ? [0, 50, 100].map(y => svg('line', { x1: 0, x2: 1000, y1: y, y2: y, class: 'grid' })) : [];
+  const dot = h('b', { class: 'dot' }), cursor = h('b', { class: 'cursor', hidden: true });
+  const plot = h('div', { class: 'plot', tabindex: big ? 0 : null, role: 'img' }, svg('svg', { viewBox: '0 0 1000 100', preserveAspectRatio: 'none' }, ...grid, area, line), cursor, dot);
+  const ys = h('div', { class: 'ys', 'aria-hidden': 'true' }), xs = h('div', { class: 'xs', 'aria-hidden': 'true' });
+  let points = [], from = 0, span = 1, max = 100, at = -1;
+  const x = t => (t - from) / span * 100, y = v => 100 - Math.min(v, max) / max * 100;
+  const put = p => { dot.style.left = x(p[0]) + '%'; dot.style.top = y(p[1]) + '%'; };
+  function show(i) {
+    at = Math.max(0, Math.min(points.length - 1, i)); const p = points[at]; if (!p) return;
+    const box = plot.getBoundingClientRect();
+    put(p); cursor.hidden = false; cursor.style.left = x(p[0]) + '%';
+    tip(percent(p[1]) + '\n' + clock(p[0]), box.left + box.width * x(p[0]) / 100, box.top);
+  }
+  function hide() { at = -1; cursor.hidden = true; tip(); if (points.length) put(points.at(-1)); }
+  if (big) {
+    plot.addEventListener('pointermove', e => {
+      const box = plot.getBoundingClientRect(), t = from + (e.clientX - box.left) / box.width * span;
+      show(points.reduce((best, p, i) => Math.abs(p[0] - t) < Math.abs(points[best][0] - t) ? i : best, 0));
+    });
+    plot.addEventListener('pointerleave', hide); plot.addEventListener('blur', hide);
+    plot.addEventListener('focus', () => { if (plot.matches(':focus-visible')) show(points.length - 1); });
+    plot.addEventListener('keydown', e => { const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (d) { e.preventDefault(); show(at + d); } });
+  }
+  return { el: h('div', { class: 'chart ' + series + (big ? ' big' : '') }, big ? ys : null, plot, big ? xs : null), update(history, column) {
+    points = history.map(p => [p[0], p[column]]);
+    const last = points.at(-1)?.[0] ?? 0;
+    span = Math.min(7200, Math.max(600, last - (points[0]?.[0] ?? 0))); from = last - span;
+    if (big) max = [10, 20, 50, 100].find(n => n >= Math.max(...points.map(p => p[1]), 0) * 1.1) || 100;
+    let l = '', a = '', start = 0;
+    points.forEach(([t, v], i) => {
+      const px = (x(t) * 10).toFixed(1), py = y(v).toFixed(1), fresh = !i || t - points[i - 1][0] > GAP, end = i === points.length - 1 || points[i + 1][0] - t > GAP;
+      if (fresh) { start = px; a += 'M' + px + ' 100'; }
+      l += (fresh ? 'M' : 'L') + px + ' ' + py; a += 'L' + px + ' ' + py; if (end) a += 'L' + px + ' 100L' + start + ' 100Z';
+    });
+    line.setAttribute('d', l); area.setAttribute('d', a); dot.hidden = !points.length;
+    plot.setAttribute('aria-label', name + ' : ' + percent(points.at(-1)?.[1]));
+    if (at >= 0) show(at); else if (points.length) put(points.at(-1));
+    ys.replaceChildren(...[max, max / 2, 0].map(v => h('span', {}, v + ' %')));
+    xs.replaceChildren(h('span', {}, points.length ? clock(from) : ''), h('span', {}, T.now));
+  } };
+}
+/* Bulle d'aide, commune à toute la page */
+const bubble = h('div', { id: 'tip', role: 'status', hidden: true }); document.body.append(bubble);
+function tip(text, x, y) {
+  bubble.hidden = !text; if (!text) return;
+  const [first, ...rest] = text.split('\n');
+  bubble.replaceChildren(h('strong', {}, first), ...rest.map(r => h('span', {}, r)));
+  const w = bubble.offsetWidth, t = y - bubble.offsetHeight - 8;
+  bubble.style.left = Math.max(6, Math.min(innerWidth - w - 6, x - w / 2)) + 'px'; bubble.style.top = (t < 6 ? y + 26 : t) + 'px';
+}
+document.addEventListener('pointerover', e => {
+  const target = e.target.closest?.('[data-tip]');
+  if (target) { const b = target.getBoundingClientRect(); tip(target.dataset.tip, b.left + b.width / 2, b.top); } else if (!e.target.closest?.('.big')) tip();
+});
 
 /* Écrans d'entrée */
+function setLang() { lang = lang === 'fr' ? 'en' : 'fr'; T = TEXT[lang]; localStorage.setItem('lang', lang); document.documentElement.lang = lang; document.title = T.title; }
+function setTheme() {
+  const dark = document.documentElement.dataset.theme ? document.documentElement.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+  localStorage.setItem('theme', document.documentElement.dataset.theme = dark ? 'light' : 'dark');
+}
+const themeButton = () => h('button', { class: 'quiet round', onclick: setTheme, 'aria-label': T.theme, title: T.theme }, icon('theme'));
+const brand = () => h('div', { class: 'brand' }, logo(), h('div', {}, h('b', {}, 'podcontrol'), h('span', {}, T.role)));
 function alone(title, fields, button, submit) {
   const error = h('p', { class: 'error', role: 'alert' });
   const go = h('button', { class: 'main' }, button);
@@ -126,17 +240,17 @@ function alone(title, fields, button, submit) {
     e.preventDefault(); go.disabled = true; error.textContent = '';
     try { await submit(form); } catch (x) { error.textContent = typeof x === 'string' ? x : explain(x); }
     go.disabled = false;
-  } }, fields, error, go);
-  root.replaceChildren(h('div', { class: 'alone' }, h('fieldset', { class: 'machines' }, h('legend', {}, title), form),
-    h('button', { onclick: () => { setLang(); start(); } }, T.lang)));
+  } }, title ? h('h2', {}, title) : null, fields, error, go);
+  view = null;
+  root.replaceChildren(h('div', { class: 'alone' }, brand(), h('div', { class: 'panel' }, form),
+    h('div', { class: 'row' }, h('button', { class: 'quiet', onclick: () => { setLang(); start(); } }, T.lang), themeButton())));
   (form.querySelector('input:not([value])') || form.querySelector('input')).focus();
 }
 const field = (label, props) => h('label', {}, label, h('input', props));
 
 async function start() {
   source?.close(); source = null;
-  document.documentElement.lang = lang;
-  document.title = T.title;
+  document.documentElement.lang = lang; document.title = T.title;
   let s;
   try { s = await api('GET', 'session'); } catch { root.replaceChildren(h('p', { class: 'lost' }, T.lost)); return setTimeout(start, 3000); }
   minPassword = s.min_password;
@@ -151,15 +265,16 @@ async function start() {
       history.replaceState(null, '', '/'); await start();
     });
   }
-  if (!s.open) return alone(T.title, [field(T.password, { name: 'password', type: 'password', required: true, autocomplete: 'current-password' })], T.login,
+  if (!s.open) return alone('', [field(T.password, { name: 'password', type: 'password', required: true, autocomplete: 'current-password' })], T.login,
     async f => { await api('POST', 'login', { password: f.elements.password.value }); await start(); });
-  layout(); listen();
+  shell(); listen();
 }
 
 /* Nouvelles en direct : l'état complet est relu à chaque (re)connexion. */
 async function reload() {
   const s = await api('GET', 'state');
-  machines.clear(); s.machines.forEach(m => machines.set(m.config.id, m)); events = s.events; draw();
+  machines.clear(); s.machines.forEach(learn); events = s.events;
+  if (view) draw(); else route();
 }
 function listen() {
   source = new EventSource('/api/news');
@@ -167,7 +282,7 @@ function listen() {
   source.onerror = () => { $('lost').hidden = false; if (source.readyState === EventSource.CLOSED) setTimeout(start, 3000); };
   source.onmessage = e => {
     const m = JSON.parse(e.data);
-    if (m.type === 'machine') machines.set(m.machine.config.id, m.machine);
+    if (m.type === 'machine') learn(m.machine);
     else if (m.type === 'removed') machines.delete(m.id);
     else if (m.type === 'event') { events.push(m.event); events = events.slice(-500); }
     else return reload().catch(() => {});
@@ -176,88 +291,143 @@ function listen() {
 }
 let planned = false;
 function schedule() { if (!planned) { planned = true; setTimeout(() => { planned = false; draw(); }, 300); } }
+setInterval(() => draw(), 30000);
 
-/* Écran principal */
-const $ = id => document.getElementById(id);
-const head = names => h('thead', {}, h('tr', {}, names.map(([n, c]) => h('th', { class: c || '', scope: 'col' }, n))));
-function layout() {
-  rows.clear();
-  root.replaceChildren(
-    h('div', { class: 'lost', id: 'lost', role: 'status', hidden: true }, T.lost),
-    h('header', {}, h('h1', {}, T.title), h('span', { id: 'counts', class: 'soft' }), h('span', { class: 'space' }),
-      h('button', { class: 'main', onclick: addDialog }, T.add),
-      h('button', { onclick: () => { setLang(); document.documentElement.lang = lang; document.title = T.title; layout(); draw(); } }, T.lang),
-      h('button', { onclick: async () => { await api('POST', 'logout').catch(() => {}); machines.clear(); events = []; start(); } }, T.logout)),
-    h('div', { class: 'columns' },
-      h('fieldset', { class: 'machines' }, h('legend', {}, T.machines),
-        h('div', { class: 'tools' }, h('input', { type: 'search', placeholder: T.filter, 'aria-label': T.filter, value: filter, oninput: e => { filter = e.target.value; draw(); } })),
-        h('div', { class: 'scroll' }, h('table', {}, head([[T.name], [T.state], [T.containers, 'num'], [T.cpu], [T.mem], [T.disk]]), h('tbody', { id: 'list' }))),
-        h('p', { id: 'empty', class: 'soft' })),
-      h('fieldset', { class: 'detail' }, h('legend', {}, T.detail), h('div', { id: 'detail' }))),
-    h('fieldset', { class: 'events' }, h('legend', {}, T.events), h('div', { class: 'scroll' }, h('table', {}, h('tbody', { id: 'events' }))), h('p', { id: 'noevent', class: 'soft' }, T.noevent)));
+/* Cadre commun, et choix entre la vue d'ensemble et la page d'une machine */
+function shell() {
+  view = null;
+  root.replaceChildren(h('header', {}, brand(), h('span', { class: 'space' }),
+    h('button', { class: 'main', onclick: addDialog }, icon('plus'), T.add),
+    h('button', { class: 'quiet', onclick: () => { setLang(); shell(); route(); } }, T.lang), themeButton(),
+    h('button', { class: 'quiet', onclick: async () => { await api('POST', 'logout').catch(() => {}); machines.clear(); events = []; start(); } }, T.logout)),
+    h('div', { class: 'lost', id: 'lost', role: 'status', hidden: true }, T.lost), h('main', { id: 'view' }));
 }
-function setLang() { lang = lang === 'fr' ? 'en' : 'fr'; T = TEXT[lang]; localStorage.setItem('lang', lang); }
-
-// Les lignes sont gardées d'un affichage à l'autre, pour ne perdre ni le clavier ni le défilement.
-const rows = new Map();
-function row(m) {
-  const id = m.config.id;
-  if (!rows.has(id)) {
-    const pick = () => { selected = id; draw(); };
-    const name = h('button', { class: 'name', onclick: pick });
-    rows.set(id, h('tr', { onclick: pick }, h('td', {}, name), h('td'), h('td', { class: 'num' }), h('td'), h('td'), h('td')));
-  }
-  const tr = rows.get(id), c = tr.cells, x = m.info.machine, old = m.link !== 'online';
-  tr.className = id === selected ? 'on' : '';
-  c[0].firstChild.textContent = m.config.name;
-  c[1].replaceChildren(state(health(m)));
-  c[2].textContent = m.info.protocol ? running(m) + '/' + list(m).length : '–';
-  c[3].replaceChildren(gauge(old ? null : x?.cpu));
-  c[4].replaceChildren(gauge(old ? null : memory(m), x && size(x.mem_used, 1024) + ' / ' + size(x.mem_total, 1024)));
-  c[5].replaceChildren(gauge(old ? null : x?.disk));
-  return tr;
+const wanted = () => new URLSearchParams(location.hash.slice(1)).get('m');
+function route() {
+  if (!$('view')) return;
+  tip();
+  view = machines.has(wanted()) ? machineView(wanted()) : overview();
+  $('view').replaceChildren(...view.els); view.update(); scrollTo(0, 0);
 }
+addEventListener('hashchange', route);
 function draw() {
-  if (!$('list')) return;
-  const all = [...machines.values()], rank = { bad: 0, wait: 1, good: 2 };
-  if (!machines.has(selected)) selected = null;
-  const words = filter.trim().toLowerCase();
-  const shown = all.filter(m => [m.config.name, m.config.address, m.config.account, ...Object.keys(m.containers)].some(t => t.toLowerCase().includes(words)))
-    .sort((a, b) => rank[health(a)[0]] - rank[health(b)[0]] || a.config.name.localeCompare(b.config.name));
-  const wanted = shown.map(row), body = $('list');
-  for (const [id] of rows) if (!machines.has(id)) rows.delete(id);
-  wanted.forEach((tr, i) => { if (body.children[i] !== tr) body.insertBefore(tr, body.children[i] || null); });
-  while (body.children.length > wanted.length) body.lastChild.remove();
-  $('empty').textContent = !all.length ? T.empty : shown.length ? '' : T.nomatch;
-
-  const sum = f => all.reduce((n, m) => n + f(m), 0), up = all.filter(m => m.link === 'online');
-  $('counts').textContent = up.length + '/' + all.length + ' ' + T.online + ' · ' + sum(m => list(m).length) + ' ' + T.containers + ' · ' + sum(failing) + ' ' + T.trouble;
-
-  const m = machines.get(selected) || shown[0];
-  $('detail').replaceChildren(...(m ? detail(m) : []));
-  $('events').replaceChildren(...events.slice().reverse().map(e => h('tr', {},
-    h('td', { class: 'soft' }, new Date(e.time * 1000).toLocaleString(lang, { dateStyle: 'short', timeStyle: 'medium' })),
-    h('td', {}, state([['recovered', 'online', 'disk-ok'].includes(e.kind) ? 'good' : e.kind === 'restarted' ? 'wait' : 'bad', ['recovered', 'online', 'disk-ok'].includes(e.kind) ? '●' : '▲', e.name])),
-    h('td', { class: 'long' }, e.kind === 'offline' ? T.kinds.offline + ' : ' + (T.causes[e.subject] || e.subject) : [e.subject.replace(/^\w+\//, ''), T.kinds[e.kind] || e.kind].filter(Boolean).join(' ')))));
-  $('noevent').hidden = events.length > 0;
+  if (!view || !$('view')) return;
+  if (view.id && !machines.has(view.id)) return route();
+  view.update();
 }
-function detail(m) {
-  const c = m.config, x = m.info.machine;
-  const facts = [[T.name, h('b', {}, c.name)], [T.state, state(health(m))], [T.since, duration(Date.now() / 1000 - m.since)], [T.address, c.account + '@' + c.address + (c.port === 22 ? '' : ':' + c.port)]];
-  if (m.cause) facts.push(['', (T.causes[m.cause] || m.cause) + (m.detail && m.cause !== 'closed' ? ' (' + m.detail + ')' : '')]);
-  else if (m.detail) facts.push(['', m.detail]);
-  if (x) facts.push([T.mem, size(x.mem_used, 1024) + ' / ' + size(x.mem_total, 1024)], [T.load, (x.load || []).join('  ') + '  (' + x.cores + ' cpu)'], [T.version, m.info.version || '']);
-  const metrics = m.info.metrics || {};
-  return [
-    h('dl', { class: 'facts' }, facts.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])),
-    m.link === 'pending' ? h('p', {}, h('button', { class: 'main', onclick: () => trustDialog(m) }, T.authorize)) : null,
-    m.link === 'offline' && x ? h('p', { class: 'soft' }, T.stale) : null,
-    m.info.protocol ? list(m).length ? h('div', { class: 'scroll' }, h('table', {}, head([[T.containers], [T.state], [T.cpu, 'num'], [T.mem, 'num'], [T.restarts, 'num'], [T.ports], [T.image]]),
-      h('tbody', {}, list(m).map(([id, k]) => { const v = metrics[id] || {}, ok = k.state === 'active' || k.state === 'running';
-        return h('tr', {}, h('td', { title: id }, id.replace(/^\w+\//, '')), h('td', {}, state([k.failed ? 'bad' : ok ? 'good' : 'soft', k.failed ? '▲' : ok ? '●' : '○', T.states[k.state] || String(k.state)])),
-          h('td', { class: 'num' }, v.cpu == null ? '' : v.cpu + ' %'), h('td', { class: 'num' }, size(v.mem)), h('td', { class: 'num' }, String(k.restarts ?? '')), h('td', { class: 'soft' }, String(k.ports ?? '')), h('td', { class: 'soft' }, String(k.image ?? ''))); })))) : h('p', { class: 'soft' }, T.none) : null,
-    h('div', { class: 'actions' }, h('button', { onclick: () => removeDialog(m) }, T.remove)),
-  ].filter(Boolean);
+const panel = (title, ...content) => h('section', { class: 'panel' }, title ? h('h2', {}, title) : null, content);
+const head = names => h('thead', {}, h('tr', {}, names.map(([n, c]) => h('th', { class: c || '', scope: 'col' }, n))));
+function eventList(some, withName) {
+  const good = ['recovered', 'online', 'disk-ok'];
+  return some.length ? some.slice(-60).reverse().map(e => {
+    const kind = good.includes(e.kind) ? 'good' : e.kind === 'restarted' ? 'wait' : 'bad', plain = !e.subject.includes('/');
+    return h('li', {}, h('span', { class: 'badge ' + kind }, icon(kind)), h('div', {},
+      h('p', { class: plain ? 'plain' : null }, plain ? T.kinds[e.kind] || e.kind : [h('b', {}, short(e.subject)), ' ' + (T.kinds[e.kind] || e.kind)]),
+      h('small', { title: moment(e.time) }, [withName ? e.name : null, T.ago(duration(Date.now() / 1000 - e.time)), plain ? T.causes[e.subject] || e.subject : null].filter(Boolean).join(' · '))));
+  }) : [h('li', { class: 'soft' }, T.noevent)];
+}
+
+/* Vue d'ensemble */
+let mode = localStorage.getItem('mode');
+function overview() {
+  const hero = h('section', { class: 'panel hero' }), up = h('section', { class: 'panel' }), running = h('section', { class: 'panel' }), day = h('section', { class: 'panel' });
+  const cards = h('div', { class: 'cards', id: 'list' }), rows = h('tbody'), feed = h('ul', { class: 'feed', id: 'events' }), none = h('div', { class: 'none' });
+  const table = h('div', { class: 'panel scroll' }, h('table', {}, head([[T.name], [T.state], [T.containers], [T.processor], [T.mem], [T.disk]]), rows));
+  const search = h('input', { type: 'search', placeholder: T.filter, 'aria-label': T.filter, value: filter, oninput: e => { filter = e.target.value; update(); } });
+  const choice = ['cards', 'list'].map(name => h('button', { onclick: () => { localStorage.setItem('mode', mode = name); update(); } }, T[name]));
+  const known = new Map();
+  function update() {
+    const all = [...machines.values()], sum = f => all.reduce((n, m) => n + f(m), 0), bad = problems(), listed = (mode || (all.length > 24 ? 'list' : 'cards')) === 'list';
+    hero.className = 'panel hero ' + (bad.length ? 'bad' : 'good');
+    hero.replaceChildren(h('span', { class: 'badge ' + (bad.length ? 'bad' : 'good') }, icon(bad.length ? 'bad' : 'good')), h('div', {}, h('h1', {}, bad.length ? T.look(bad.length) : T.fine),
+      bad.length ? h('ul', {}, bad.slice(0, 3).map(([m, text]) => h('li', {}, h('a', { href: '#m=' + m.config.id }, m.config.name), ' ' + text)), bad.length > 3 ? h('li', { class: 'soft' }, T.more(bad.length - 3)) : null) : h('p', {}, T.fineText)));
+    const online = sum(m => m.link === 'online'), off = sum(m => m.link === 'offline');
+    up.replaceChildren(h('h2', {}, T.machinesUp), h('p', { class: 'number', id: 'counts' }, online + '/' + all.length), ...split([[online, 'good', T.online], [off, 'bad', T.offlineN], [all.length - online - off, 'wait', T.pendingN]]));
+    const [ok, ko, stopped] = ['good', 'bad', 'off'].map(k => sum(m => m.link === 'online' ? count(m, k) : 0)), lost = sum(m => m.link === 'online' ? 0 : list(m).length);
+    running.replaceChildren(h('h2', {}, T.containersUp), h('p', { class: 'number' }, ok + '/' + (ok + ko + stopped + lost)), ...split([[ok, 'good', T.activeN], [ko, 'bad', T.failedN], [stopped, 'off', T.stoppedN], [lost, 'wait', T.unknownN]]));
+    const hour = Math.floor(Date.now() / 3.6e6), slots = Array(24).fill(0);
+    for (const e of events) { const i = 23 - (hour - Math.floor(e.time / 3600)); if (i >= 0 && i < 24) slots[i]++; }
+    const top = Math.max(1, ...slots), total = slots.reduce((a, b) => a + b, 0);
+    day.replaceChildren(h('h2', {}, T.day), h('p', { class: 'number' }, total), h('div', { class: 'hours', role: 'img', 'aria-label': T.day + ' : ' + total }, slots.map((n, i) => {
+      const e = h('i'); e.style.height = n ? Math.max(12, n / top * 100) + '%' : '2px'; const t = (hour - 23 + i) * 3600;
+      return h('span', { 'data-tip': n + '\n' + clock(t) + ' – ' + clock(t + 3600) }, e); })));
+
+    const words = filter.trim().toLowerCase();
+    const shown = all.filter(m => [m.config.name, m.config.address, m.config.account, ...Object.keys(m.containers)].some(t => t.toLowerCase().includes(words)))
+      .sort((a, b) => RANK[health(a)[0]] - RANK[health(b)[0]] || a.config.name.localeCompare(b.config.name));
+    choice.forEach((b, i) => b.setAttribute('aria-pressed', String(!!i === listed)));
+    for (const [id] of known) if (!machines.has(id)) known.delete(id);
+    // Les cartes sont gardées d'un affichage à l'autre, pour ne perdre ni le clavier ni la bulle d'aide.
+    if (!listed) shown.forEach((m, i) => {
+      if (!known.has(m.config.id)) known.set(m.config.id, card());
+      const c = known.get(m.config.id); c.update(m);
+      if (cards.children[i] !== c.el) cards.insertBefore(c.el, cards.children[i] || null);
+    });
+    while (cards.children.length > (listed ? 0 : shown.length)) cards.lastChild.remove();
+    rows.replaceChildren(...(listed ? shown.map(row) : []));
+    cards.hidden = listed || !shown.length; table.hidden = !listed || !shown.length; none.hidden = shown.length > 0;
+    none.replaceChildren(...(all.length ? [h('p', {}, T.nomatch)] : [logo(), h('h2', {}, T.first1), h('p', {}, T.empty), h('button', { class: 'main', onclick: addDialog }, icon('plus'), T.add)]));
+    feed.replaceChildren(...eventList(events, true));
+  }
+  return { els: [h('div', { class: 'tiles' }, hero, up, running, day),
+    h('div', { class: 'columns' }, h('div', {}, h('div', { class: 'tools' }, search, h('div', { class: 'switch', role: 'group' }, choice)), cards, table, none), panel(T.events, feed))], update };
+}
+function card() {
+  const name = h('a', { class: 'name' }), address = h('small'), status = h('span'), body = h('div', { class: 'body' });
+  const metric = (series, title) => { const c = chart(series, title), v = h('b'); return { c, v, el: h('div', { class: 'metric' }, h('span', {}, title), v, c.el) }; };
+  const cpu = metric('cpu', T.processor), mem = metric('mem', T.mem), disk = h('div', { class: 'disk' }), boxes = h('div');
+  const live = [h('div', { class: 'metrics' }, cpu.el, mem.el), disk, boxes];
+  return { el: h('article', { class: 'card' }, h('div', { class: 'title' }, h('div', {}, name, address), status), body), update(m) {
+    const x = m.info.machine;
+    name.textContent = m.config.name; name.href = '#m=' + m.config.id; address.textContent = where(m.config); status.replaceChildren(pill(health(m)));
+    if (m.link === 'online' && x) {
+      const last = m.history.at(-1) || [];
+      cpu.v.textContent = percent(last[1]); mem.v.textContent = percent(last[2]); cpu.c.update(m.history, 1); mem.c.update(m.history, 2);
+      disk.replaceChildren(h('span', {}, T.disk), diskBar(x.disk), h('b', {}, percent(x.disk)));
+      boxes.replaceChildren(list(m).length ? blocks(m) : h('small', {}, T.none));
+      if (body.firstChild !== live[0]) body.replaceChildren(...live);
+    } else body.replaceChildren(h('p', { class: 'why' }, m.link === 'offline' ? reason(m) : ''),
+      m.link === 'pending' ? h('button', { class: 'main', onclick: () => trustDialog(m) }, T.authorize) : blocks(m));
+  } };
+}
+function row(m) {
+  const x = m.link === 'online' ? m.info.machine : null, last = m.history.at(-1) || [];
+  const cell = (v, b) => h('td', {}, x ? h('span', { class: 'measure' }, b, h('span', {}, percent(v))) : h('span', { class: 'soft' }, '–'));
+  return h('tr', {}, h('td', {}, h('a', { href: '#m=' + m.config.id }, m.config.name), h('small', {}, where(m.config))), h('td', {}, pill(health(m))), h('td', {}, m.link === 'online' ? count(m, 'good') + '/' + list(m).length : '–'),
+    cell(last[1], bar(last[1])), cell(last[2], bar(last[2], 100, 'mem')), cell(x?.disk, diskBar(x?.disk)));
+}
+
+/* Page d'une machine */
+function machineView(id) {
+  const title = h('div', { class: 'heading' }), note = h('div'), facts = h('dl'), boxes = h('div'), feed = h('ul', { class: 'feed' }), disk = h('div', { class: 'disk' });
+  const cpu = chart('cpu', T.processor, true), mem = chart('mem', T.mem, true), cpuNow = h('p', { class: 'number' }), memNow = h('p', { class: 'number' }), wait = h('p', { class: 'soft' }, T.drawing);
+  const values = h('tbody'), table = h('details', { class: 'values', ontoggle: () => { shown = null; update(); } }, h('summary', {}, T.values), h('div', { class: 'scroll' }, h('table', {}, head([[T.time], [T.processor, 'num'], [T.mem, 'num']]), values)));
+  let shown = null;
+  function update() {
+    const m = machines.get(id), c = m.config, x = m.info.machine, metrics = m.info.metrics || {}, all = list(m);
+    feed.replaceChildren(...eventList(events.filter(e => e.machine === id), false));
+    facts.replaceChildren(...[[T.address, where(c)], [T.connected, m.link === 'online' ? duration(Date.now() / 1000 - m.since) : '–'],
+      ...(x ? [[T.processor, T.cores(x.cores)], [T.load, (x.load || []).map(n => n.toLocaleString(lang)).join('   ')], [T.mem, size(x.mem_used, 1024) + ' / ' + size(x.mem_total, 1024)], [T.version, 'podcontrol ' + (m.info.version || '')]] : [])]
+      .flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]));
+    if (m === shown) return;
+    shown = m;
+    title.replaceChildren(h('a', { href: '#', class: 'button quiet round', 'aria-label': T.back, title: T.back }, icon('back')), h('h1', {}, c.name), pill(health(m)));
+    note.replaceChildren(...(m.link === 'offline' ? [h('p', { class: 'notice' }, reason(m) + '. ' + (x ? T.stale : ''))] : m.link === 'pending' ? [h('button', { class: 'main', onclick: () => trustDialog(m) }, T.authorize)] : m.detail ? [h('p', { class: 'notice' }, m.detail)] : []));
+    const last = m.history.at(-1) || [];
+    cpuNow.textContent = percent(last[1]); memNow.textContent = percent(last[2]); cpu.update(m.history, 1); mem.update(m.history, 2); wait.hidden = m.history.length > 3;
+    if (table.open) values.replaceChildren(...m.history.slice().reverse().map(p => h('tr', {}, h('td', {}, clock(p[0])), h('td', { class: 'num' }, percent(p[1])), h('td', { class: 'num' }, percent(p[2])))));
+    disk.replaceChildren(h('span', {}, T.disk), diskBar(x?.disk), h('b', {}, percent(x?.disk)));
+    // Barres comparées au conteneur le plus gourmand.
+    const most = key => Math.max(...all.map(([i]) => metrics[i]?.[key] || 0)), topCpu = Math.max(5, most('cpu')), topMem = Math.max(1, most('mem'));
+    boxes.replaceChildren(all.length ? h('div', { class: 'scroll' }, h('table', {}, head([[T.name], [T.state], [T.processor], [T.mem], [T.restarts, 'num'], [T.ports], [T.image]]), h('tbody', {}, all.map(([i, k]) => {
+      const v = metrics[i], kind = kindOf(k);
+      return h('tr', {}, h('td', {}, h('b', { title: i }, short(i))), h('td', {}, pill([kind, stateText(k)])),
+        h('td', {}, v ? h('span', { class: 'measure' }, bar(v.cpu, topCpu), h('span', {}, percent(v.cpu))) : ''), h('td', {}, v ? h('span', { class: 'measure' }, bar(v.mem, topMem, 'mem'), h('span', {}, size(v.mem))) : ''),
+        h('td', { class: 'num' }, String(k.restarts ?? '')), h('td', { class: 'long' }, String(k.ports ?? '')), h('td', { class: 'long' }, String(k.image ?? ''))); })))) : h('p', { class: 'soft' }, m.info.protocol ? T.none : '–'));
+  }
+  return { id, els: [title, note, h('div', { class: 'columns' }, h('div', { id: 'detail' },
+    h('div', { class: 'charts' }, panel(T.processor, cpuNow, cpu.el), panel(T.mem, memNow, mem.el)), wait, panel(T.containers, boxes), table),
+    h('div', {}, panel(T.about, facts, disk, h('button', { class: 'remove', onclick: () => removeDialog(machines.get(id)) }, T.remove)), panel(T.events, feed)))], update };
 }
 
 /* Fenêtres */
@@ -276,7 +446,7 @@ function addDialog() {
     e.preventDefault(); const f = form.elements; go.disabled = true; error.textContent = ''; go.textContent = T.wait;
     try {
       const m = await api('POST', 'machines', { name: f.name.value, address: f.address.value, port: +f.port.value, account: f.account.value });
-      machines.set(m.config.id, m); selected = m.config.id; draw(); d.close(); trustDialog(m);
+      learn(m); draw(); d.close(); trustDialog(m);
     } catch (x) { error.textContent = explain(x); }
     go.disabled = false; go.textContent = T.next;
   } },
@@ -302,7 +472,7 @@ function removeDialog(m) {
   const error = h('p', { class: 'error', role: 'alert' });
   dialog(T.removeAsk, h('p', {}, h('b', {}, m.config.name)), h('p', {}, T.removeText), h('pre', {}, 'podcontrol-supervisor-' + m.config.id), error,
     h('div', { class: 'actions' }, h('button', { onclick: closeOf }, T.cancel), h('button', { class: 'main', onclick: async e => {
-      try { await api('DELETE', 'machines/' + m.config.id); machines.delete(m.config.id); draw(); closeOf(e); } catch (x) { error.textContent = explain(x); }
+      try { await api('DELETE', 'machines/' + m.config.id); machines.delete(m.config.id); closeOf(e); location.hash = ''; draw(); } catch (x) { error.textContent = explain(x); }
     } }, T.remove)));
 }
 start();

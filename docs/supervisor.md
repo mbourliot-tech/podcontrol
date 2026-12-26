@@ -22,9 +22,12 @@ port is opened. The page gives the two commands to run on the machine:
 
 ## What it shows
 
-- machines: online, failed containers, disk almost full (over 90 %), unreachable and why;
-- containers of each machine: state, cpu, memory, restarts, ports, image;
+- what needs attention: failed containers, disk almost full (over 90 %), machines that are unreachable and why;
+- one card per machine, or a list: processor, memory, disk, and one block per container;
+- a page per machine: curves over about 2 hours, containers with their state, use, restarts, ports and image;
 - events, the last 500 of which are kept.
+
+Curves are kept in memory and start again when the supervisor restarts. Light and dark themes, French and English.
 
 One SSH connection per machine stays open and only carries changes and measurements, compressed. After a cut, the
 supervisor tries again after 5 seconds, then less and less often, up to about every minute.
