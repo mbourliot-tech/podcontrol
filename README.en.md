@@ -5,7 +5,7 @@
 A terminal interface to manage **rootless** Podman containers with
 [Quadlet](https://docs.podman.io/en/latest/markdown/podman-systemd.unit.5.html) files, in the style of btop++.
 
-![Container list](docs/capture.png)
+![Container list](docs/capture.en.png)
 
 > Prototype: only tested on Debian 13 with Podman 5.4.2.
 
