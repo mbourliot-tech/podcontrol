@@ -1,6 +1,7 @@
 mod backend;
 mod form;
 mod host;
+mod pods;
 mod quadlet;
 mod registries;
 mod resources;
@@ -17,6 +18,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Cell, Clear, Paragraph, Row, Table, TableState, Wrap};
 use ratatui::{DefaultTerminal, Frame};
 use resources::Resource;
+use std::io::IsTerminal;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 use std::{env, fs, io, process, thread};
@@ -24,8 +26,9 @@ use theme::*;
 
 const REFRESH: Duration = Duration::from_secs(2);
 
-const TABS: [(Type, &str); 6] = [
+const TABS: [(Type, &str); 7] = [
     (Type::Container, "conteneurs"),
+    (Type::Pod, "pods"),
     (Type::Volume, "volumes"),
     (Type::Network, "réseaux"),
     (Type::Secret, "secrets"),
@@ -89,7 +92,7 @@ struct App {
     items: Vec<Item>,
     table: TableState,
     tab: Type,
-    /// Volumes, réseaux, secrets, registres ou timers, selon l'onglet.
+    /// Contenu de l'onglet affiché, sauf celui des conteneurs.
     resources: Vec<Resource>,
     resource_table: TableState,
     sort: Sort,
@@ -112,6 +115,10 @@ fn main() -> io::Result<()> {
     }
     if env::var_os("XDG_RUNTIME_DIR").is_none() {
         eprintln!("Pas de session systemd utilisateur : connectez-vous directement en SSH à ce compte (pas via su).");
+        process::exit(1);
+    }
+    if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+        eprintln!("podcontrol a besoin d'un terminal : ajoutez -t à ssh (ssh -t compte@serveur .local/bin/podcontrol).");
         process::exit(1);
     }
     let mut terminal = ratatui::init();
@@ -491,6 +498,31 @@ impl App {
                 return;
             }
         }
+        if resource.ty == Type::Pod {
+            let (verb, label) = match code {
+                KeyCode::Char('s') => ("start", "Lancement"),
+                KeyCode::Char('x') => ("stop", "Arrêt"),
+                KeyCode::Char('r') => ("restart", "Relance"),
+                KeyCode::Char('l') | KeyCode::Enter => {
+                    if resource.file.is_none() {
+                        self.status = Err(format!("{name} est manuel : lisez les logs de ses conteneurs dans leur onglet"));
+                        return;
+                    }
+                    let mut item = Item::new(resource.name, Kind::Quadlet);
+                    item.service = resource.note;
+                    self.mode = Mode::Logs { item, text: "Chargement…".into(), up: 0, left: 0 };
+                    return self.refresh();
+                }
+                _ => ("", ""),
+            };
+            if !verb.is_empty() {
+                self.status = Ok(format!("{label} de {name}…"));
+                let _ = self.jobs.send(Box::new(move || {
+                    Msg::Done(pods::action(&resource, verb).map(|_| format!("{label} de {} demandé", resource.name)))
+                }));
+                return;
+            }
+        }
         match (code, &resource.file) {
             (KeyCode::Char('e' | 't'), Some(file)) => self.open(file.clone(), code, terminal),
             (KeyCode::Char('e'), _) if resource.ty == Type::Registry => {
@@ -606,7 +638,7 @@ impl App {
                 ("Tab", " Onglet"),
                 ("F10", "Quitter"),
             ],
-            Mode::List if self.tab != Type::Container => &[
+            Mode::List if !matches!(self.tab, Type::Container | Type::Pod) => &[
                 ("F1", "Aide"),
                 ("F2", "Créer"),
                 ("F3", "Éditer"),
@@ -706,6 +738,7 @@ impl App {
             Mode::Form(form) => {
                 let title = form.file.clone().unwrap_or_else(|| match form.ty {
                     Type::Container => "nouveau conteneur".into(),
+                    Type::Pod => "nouveau pod".into(),
                     Type::Volume => "nouveau volume".into(),
                     Type::Network => "nouveau réseau".into(),
                     Type::Secret => "nouveau secret".into(),
@@ -747,6 +780,7 @@ impl App {
     fn draw_tab(&mut self, frame: &mut Frame, area: Rect) {
         match self.tab {
             Type::Container => self.draw_list(frame, area),
+            Type::Pod => self.draw_pods(frame, area),
             Type::Timer => self.draw_timers(frame, area),
             _ => self.draw_resources(frame, area),
         }
@@ -771,6 +805,19 @@ impl App {
         };
         let row = |label: &str, value: &str| Line::from(vec![format!("{label:<8}").fg(DIM), value.to_string().into()]);
         let used = if r.used_by.is_empty() { "personne".into() } else { r.used_by.join(", ") };
+        if r.ty == Type::Pod {
+            let (state, state_color) = state_label(&r.driver);
+            let mut lines = vec![
+                Line::from(vec!["État    ".fg(DIM), state.to_string().fg(state_color).bold()]),
+                row("Fichier", r.file.as_deref().unwrap_or("aucun")),
+                row("Ports", &r.info),
+            ];
+            for name in &r.used_by {
+                let (state, state_color) = self.member_state(name);
+                lines.push(Line::from(vec![format!("{name} ").into(), state.to_string().fg(state_color)]));
+            }
+            return frame.render_widget(Paragraph::new(lines).block(frame_box(&r.name, DETAIL_BOX)), area);
+        }
         if r.ty == Type::Timer {
             let lines = vec![
                 row("Lance", &used),
@@ -801,6 +848,39 @@ impl App {
         ];
         let text = Paragraph::new(lines).wrap(Wrap { trim: false });
         frame.render_widget(text.block(frame_box(&r.name, DETAIL_BOX)), area);
+    }
+
+    /// État d'un conteneur de pod, connu par l'onglet conteneurs.
+    fn member_state(&self, name: &str) -> (&str, Color) {
+        self.items.iter().find(|i| i.name == name).map_or(("-", DIM), |i| state_label(&i.state))
+    }
+
+    fn draw_pods(&mut self, frame: &mut Frame, area: Rect) {
+        let rows = self.resources.iter().map(|r| {
+            let (state, state_color) = state_label(&r.driver);
+            let (kind, kind_color) = if r.file.is_some() { ("quadlet", INFO) } else { ("manuel", DIM) };
+            // Chaque conteneur prend la couleur de son état.
+            let members = r.used_by.iter().map(|name| format!("{name} ").fg(self.member_state(name).1));
+            Row::new(vec![
+                Cell::from(r.name.as_str().fg(TITLE).bold()),
+                Cell::from(state.fg(state_color)),
+                Cell::from(kind.fg(kind_color)),
+                Cell::from(r.info.as_str().fg(INFO)),
+                Cell::from(Line::from_iter(members)),
+            ])
+        });
+        let widths = [
+            Constraint::Fill(1),
+            Constraint::Length(14),
+            Constraint::Length(7),
+            Constraint::Fill(1),
+            Constraint::Fill(2),
+        ];
+        let table = Table::new(rows, widths)
+            .header(Row::new(["NOM", "ÉTAT", "TYPE", "PORTS", "CONTENEURS"]).style(Style::new().fg(LIST_BOX).bold()))
+            .row_highlight_style(SELECTED)
+            .block(self.list_block());
+        frame.render_stateful_widget(table, area, &mut self.resource_table);
     }
 
     fn draw_timers(&mut self, frame: &mut Frame, area: Rect) {
@@ -958,9 +1038,15 @@ impl App {
     fn draw_list(&mut self, frame: &mut Frame, area: Rect) {
         let count = |color| self.items.iter().filter(|i| state_label(&i.state).1 == color).count();
         let (active, failed) = (count(OK), count(BAD));
+        let failures = match failed {
+            // Terminal étroit : les onglets prennent presque toute la largeur.
+            0 if area.width < 92 => String::new(),
+            _ if area.width < 92 => format!(" {failed} KO"),
+            _ => format!(" {failed} en échec"),
+        };
         let summary = vec![
             format!("{active}/{} actifs", self.items.len()).fg(OK),
-            format!(" {failed} en échec").fg(if failed > 0 { BAD } else { DIM }),
+            failures.fg(if failed > 0 { BAD } else { DIM }),
         ];
         let block = self.list_block().title(tab(summary, LIST_BOX).right_aligned());
 
@@ -1028,7 +1114,8 @@ fn saved_hint(file: &str, ty: Type, new: bool) -> String {
     match (ty, new) {
         (Type::Timer, _) => return timers::summary(file),
         (Type::Container, true) => "F5 pour lancer",
-        (Type::Container, false) => "F7 pour appliquer",
+        (Type::Container | Type::Pod, false) => "F7 pour appliquer",
+        (Type::Pod, true) => "à choisir dans le champ « Pod » de ses conteneurs (F3)",
         (Type::Secret, true) => "F3 sur « Secret » dans un conteneur pour l'utiliser",
         (Type::Secret, false) => "F7 sur les conteneurs qui l'utilisent pour appliquer",
         (_, true) => "sera créé au lancement d'un conteneur qui l'utilise",
@@ -1059,6 +1146,7 @@ fn state_label(state: &str) -> (&str, Color) {
         "active" | "running" => ("actif", OK),
         "activating" | "reloading" => ("démarrage…", WARN),
         "deactivating" | "stopping" => ("arrêt…", WARN),
+        "degraded" => ("dégradé", WARN),
         "auto-restart" => ("échec, relance", BAD),
         "failed" => ("en échec", BAD),
         "inactive" | "exited" | "created" | "stopped" => ("arrêté", DIM),

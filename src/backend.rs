@@ -13,6 +13,7 @@ const GENERATOR: &str = "/usr/lib/systemd/user-generators/podman-user-generator"
 #[derive(Clone, Copy, PartialEq)]
 pub enum Type {
     Container,
+    Pod,
     Volume,
     Network,
     /// Stocké par Podman, sans fichier Quadlet.
@@ -27,6 +28,7 @@ impl Type {
     pub fn ext(self) -> &'static str {
         match self {
             Type::Container => "container",
+            Type::Pod => "pod",
             Type::Volume => "volume",
             Type::Network => "network",
             Type::Secret => "secret",
@@ -37,6 +39,7 @@ impl Type {
 
     pub fn of(file: &str) -> Self {
         match file.rsplit('.').next() {
+            Some("pod") => Type::Pod,
             Some("volume") => Type::Volume,
             Some("network") => Type::Network,
             Some("timer") => Type::Timer,
@@ -184,6 +187,18 @@ pub fn reload() -> Result<(), String> {
     run("systemctl", &["--user", "daemon-reload"]).map(|_| ())
 }
 
+/// État d'un service d'après LoadState, ActiveState et SubState.
+pub fn service_state(properties: &str) -> String {
+    let prop = |key: &str| {
+        properties.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix('=')).unwrap_or("")
+    };
+    match (prop("LoadState"), prop("SubState")) {
+        ("loaded", "auto-restart") => "auto-restart".into(),
+        ("loaded", _) => prop("ActiveState").into(),
+        (load, _) => load.into(),
+    }
+}
+
 pub fn list() -> Result<Vec<Item>, String> {
     let mut items = Vec::new();
     for (file, text) in read_units() {
@@ -202,21 +217,18 @@ pub fn list() -> Result<Vec<Item>, String> {
         args.extend(items.iter().map(|i| i.service.as_str()));
         let out = run("systemctl", &args)?;
         for (item, block) in items.iter_mut().zip(out.split("\n\n")) {
-            let prop = |key: &str| {
-                block.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix('=')).unwrap_or("")
-            };
-            item.state = match (prop("LoadState"), prop("SubState")) {
-                ("loaded", "auto-restart") => "auto-restart".into(),
-                ("loaded", _) => prop("ActiveState").into(),
-                (load, _) => load.into(),
-            };
+            item.state = service_state(block);
         }
     }
 
-    let format = "{{.Names}}\t{{.Image}}\t{{.State}}\t{{.Status}}\t{{.Ports}}\t{{index .Labels \"PODMAN_SYSTEMD_UNIT\"}}";
+    let format = "{{.Names}}\t{{.Image}}\t{{.State}}\t{{.Status}}\t{{.Ports}}\t{{index .Labels \"PODMAN_SYSTEMD_UNIT\"}}\t{{.IsInfra}}";
     for line in run("podman", &["ps", "-a", "--format", format])?.lines() {
         let f: Vec<&str> = line.split('\t').collect();
-        let [name, image, state, status, ports, service] = f[..] else { continue };
+        let [name, image, state, status, ports, service, infra] = f[..] else { continue };
+        // Conteneur technique d'un pod : il s'affiche dans l'onglet pods.
+        if infra == "true" {
+            continue;
+        }
         if let Some(item) = items.iter_mut().find(|i| i.kind == Kind::Quadlet && i.service == service) {
             item.status = status.into();
             item.ports = ports.into();
@@ -334,6 +346,12 @@ fn validate(file: &str, content: &str) -> Result<(), String> {
 pub fn save(file: &str, content: &str) -> Result<(), String> {
     if Type::of(file) == Type::Timer {
         return timers::save(file, content);
+    }
+    let unit = Unit::parse(content);
+    let has = |key| !unit.get("Container", key).is_empty();
+    // Quadlet l'accepte, mais Podman refuse ensuite de lancer le conteneur.
+    if has("Pod") && has("PublishPort") && !has("Network") {
+        return Err("Dans un pod, les ports se déclarent sur le pod : retirez-les de ce conteneur".into());
     }
     fs::create_dir_all(units_dir()).map_err(|e| e.to_string())?;
     validate(file, content)?;

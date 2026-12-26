@@ -28,8 +28,18 @@ const CONTAINER: &[Field] = &[
     field("Container", "Environment", "Variable NOM=valeur", true, ""),
     field("Container", "Secret", "Secret", true, ""),
     field("Container", "Network", "Réseau", true, ""),
+    field("Container", "Pod", "Pod", false, ""),
     field("Container", "Exec", "Commande", false, ""),
     field("Service", "Restart", "Redémarrage", false, "on-failure"),
+    field("Install", "WantedBy", "Lancé au boot par", false, "default.target"),
+];
+
+const POD: &[Field] = &[
+    field("", "", "Nom", false, ""),
+    field("Unit", "Description", "Description", false, ""),
+    field("Pod", "PublishPort", "Port hôte:conteneur", true, ""),
+    field("Pod", "Volume", "Volume", true, ""),
+    field("Pod", "Network", "Réseau", true, ""),
     field("Install", "WantedBy", "Lancé au boot par", false, "default.target"),
 ];
 
@@ -77,6 +87,7 @@ const TIMER: &[Field] = &[
 fn fields(ty: Type) -> &'static [Field] {
     match ty {
         Type::Container => CONTAINER,
+        Type::Pod => POD,
         Type::Volume => VOLUME,
         Type::Network => NETWORK,
         Type::Secret => SECRET,
@@ -116,6 +127,7 @@ impl Form {
         let base = match ty {
             // Les 90 s par défaut de systemd sont trop courtes pour télécharger une grosse image.
             Type::Container => "[Unit]\n\n[Container]\n\n[Service]\nTimeoutStartSec=900\n\n[Install]\n",
+            Type::Pod => "[Unit]\n\n[Pod]\n\n[Install]\n",
             Type::Volume => "[Unit]\n\n[Volume]\n",
             Type::Network => "[Unit]\n\n[Network]\n",
             Type::Secret | Type::Registry => "",
@@ -237,8 +249,9 @@ impl Form {
     /// Type d'élément que F3 propose pour le champ courant.
     pub fn pickable(&self) -> Option<Type> {
         match (self.ty, self.fields[self.rows[self.selected].field].key) {
-            (Type::Container, "Volume") => Some(Type::Volume),
-            (Type::Container, "Network") => Some(Type::Network),
+            (Type::Container | Type::Pod, "Volume") => Some(Type::Volume),
+            (Type::Container | Type::Pod, "Network") => Some(Type::Network),
+            (Type::Container, "Pod") => Some(Type::Pod),
             (Type::Container, "Secret") => Some(Type::Secret),
             (Type::Timer, "Unit") => Some(Type::Container),
             (Type::Timer, "OnCalendar") => Some(Type::Timer),

@@ -2,7 +2,7 @@
 
 use crate::backend::{Type, read_units, reload, remove_unit, run};
 use crate::quadlet::Unit;
-use crate::{registries, timers};
+use crate::{pods, registries, timers};
 
 #[derive(Clone)]
 pub struct Resource {
@@ -42,7 +42,7 @@ fn containers() -> Result<Vec<Container>, String> {
     if ids.trim().is_empty() {
         return Ok(Vec::new());
     }
-    let format = "{{.Name}}\t{{index .Config.Labels \"PODMAN_SYSTEMD_UNIT\"}}\t{{range .Mounts}}{{.Name}} {{end}}\t{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}\t{{json .Config.CreateCommand}}";
+    let format = "{{.Name}}\t{{index .Config.Labels \"PODMAN_SYSTEMD_UNIT\"}}\t{{range .Mounts}}{{.Name}} {{end}}\t{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}\t{{json .Config.CreateCommand}}\t{{.IsInfra}}";
     let mut args = vec!["container", "inspect", "--format", format];
     args.extend(ids.split_whitespace());
     let out = run("podman", &args)?;
@@ -50,10 +50,15 @@ fn containers() -> Result<Vec<Container>, String> {
         .lines()
         .filter_map(|line| {
             let f: Vec<&str> = line.split('\t').collect();
-            let [name, unit, volumes, networks, command] = f[..] else { return None };
+            let [name, unit, volumes, networks, command, infra] = f[..] else { return None };
             let label = unit.strip_suffix(".service").unwrap_or(name);
+            // Le réseau d'un pod est porté par son conteneur technique.
+            let label = match label.strip_suffix("-pod") {
+                Some(pod) if infra == "true" => format!("{pod}.pod"),
+                _ => label.into(),
+            };
             Some(Container {
-                label: label.into(),
+                label,
                 volumes: volumes.into(),
                 networks: networks.into(),
                 command: command.into(),
@@ -93,6 +98,9 @@ pub fn list(ty: Type) -> Result<Vec<Resource>, String> {
     }
     if ty == Type::Timer {
         return timers::list();
+    }
+    if ty == Type::Pod {
+        return pods::list();
     }
     let (command, format, section, name_key) = match ty {
         Type::Network => ("network", "{{.Name}}\t{{.Driver}}\t{{range .Subnets}}{{.Subnet}} {{end}}", "Network", "NetworkName"),
@@ -175,6 +183,7 @@ pub fn list(ty: Type) -> Result<Vec<Resource>, String> {
 pub fn choices(ty: Type) -> Result<Vec<String>, String> {
     match ty {
         Type::Container => return Ok(timers::services()),
+        Type::Pod => return Ok(pods::files()),
         Type::Timer => return Ok(timers::SCHEDULES.map(String::from).to_vec()),
         _ => {}
     }
@@ -193,6 +202,9 @@ pub fn delete(target: &Resource, erase_data: bool) -> Result<String, String> {
     }
     if target.ty == Type::Timer {
         return timers::delete(target);
+    }
+    if target.ty == Type::Pod {
+        return pods::delete(target);
     }
     // État relu maintenant : arrêter le service d'un élément utilisé arrêterait ses conteneurs.
     let r = list(target.ty)?
