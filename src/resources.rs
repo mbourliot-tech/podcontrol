@@ -2,6 +2,7 @@
 
 use crate::backend::{Type, read_units, reload, remove_unit, run};
 use crate::quadlet::Unit;
+use crate::registries;
 
 #[derive(Clone)]
 pub struct Resource {
@@ -85,6 +86,9 @@ fn command_uses_secret(json: &str, name: &str) -> bool {
 }
 
 pub fn list(ty: Type) -> Result<Vec<Resource>, String> {
+    if ty == Type::Registry {
+        return Ok(registries::list());
+    }
     let (command, format, section, name_key) = match ty {
         Type::Network => ("network", "{{.Name}}\t{{.Driver}}\t{{range .Subnets}}{{.Subnet}} {{end}}", "Network", "NetworkName"),
         Type::Secret => ("secret", "{{.Name}}\t{{.Driver}}\t{{.UpdatedAt}}", "", ""),
@@ -172,6 +176,9 @@ pub fn choices(ty: Type) -> Result<Vec<String>, String> {
 /// Supprime le fichier Quadlet et l'objet Podman ; pour un volume, l'objet seulement si
 /// erase_data est vrai.
 pub fn delete(target: &Resource, erase_data: bool) -> Result<String, String> {
+    if target.ty == Type::Registry {
+        return registries::logout(target);
+    }
     // État relu maintenant : arrêter le service d'un élément utilisé arrêterait ses conteneurs.
     let r = list(target.ty)?
         .into_iter()

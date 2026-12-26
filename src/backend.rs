@@ -16,6 +16,8 @@ pub enum Type {
     Network,
     /// Stocké par Podman, sans fichier Quadlet.
     Secret,
+    /// Identifiants de registre, dans un fichier auth.json.
+    Registry,
 }
 
 impl Type {
@@ -25,6 +27,7 @@ impl Type {
             Type::Volume => "volume",
             Type::Network => "network",
             Type::Secret => "secret",
+            Type::Registry => "registry",
         }
     }
 
@@ -108,14 +111,9 @@ pub fn run(cmd: &str, args: &[&str]) -> Result<String, String> {
     Err(if err.is_empty() { format!("{cmd} : {}", out.status) } else { err })
 }
 
-/// Crée ou remplace un secret. La valeur passe par l'entrée standard : elle
-/// n'apparaît ni dans la liste des processus ni sur le disque en dehors de Podman.
-pub fn save_secret(name: &str, value: &str, replace: bool) -> Result<(), String> {
-    let mut args = vec!["secret", "create"];
-    if replace {
-        args.push("--replace");
-    }
-    args.extend([name, "-"]);
+/// Lance podman en lui passant une valeur confidentielle par l'entrée standard :
+/// elle n'apparaît pas dans la liste des processus.
+pub fn podman_with_input(args: &[&str], input: &str) -> Result<(), String> {
     let out = (|| {
         let mut child = Command::new("podman")
             .args(args)
@@ -124,7 +122,7 @@ pub fn save_secret(name: &str, value: &str, replace: bool) -> Result<(), String>
             .stderr(Stdio::piped())
             .spawn()?;
         if let Some(mut stdin) = child.stdin.take() {
-            stdin.write_all(value.as_bytes())?;
+            stdin.write_all(input.as_bytes())?;
         }
         child.wait_with_output()
     })()
@@ -132,11 +130,24 @@ pub fn save_secret(name: &str, value: &str, replace: bool) -> Result<(), String>
     if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
 }
 
-pub fn units_dir() -> PathBuf {
+pub fn save_secret(name: &str, value: &str, replace: bool) -> Result<(), String> {
+    let mut args = vec!["secret", "create"];
+    if replace {
+        args.push("--replace");
+    }
+    args.extend([name, "-"]);
+    podman_with_input(&args, value)
+}
+
+pub fn config_dir() -> PathBuf {
     let config = env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(env::var_os("HOME").unwrap_or_default()).join(".config"));
-    config.join("containers/systemd")
+    config.join("containers")
+}
+
+pub fn units_dir() -> PathBuf {
+    config_dir().join("systemd")
 }
 
 pub fn read_unit(file: &str) -> Result<String, String> {

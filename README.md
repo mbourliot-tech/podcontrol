@@ -22,6 +22,7 @@ Interface terminal pour gérer des conteneurs Podman **rootless** avec des fichi
 - CPU, mémoire et processus de chaque conteneur, courbes de la machine
 - Volumes et réseaux, avec suppression refusée tant qu'un conteneur les utilise
 - Secrets Podman, avec saisie masquée
+- Connexion aux registres d'images privés, conservée au redémarrage
 
 ## Prérequis
 
@@ -63,7 +64,7 @@ Connectez-vous directement avec ce compte : via `su`, la session systemd utilisa
 
 | Touche | Action |
 |---|---|
-| `Tab` | conteneurs, volumes, réseaux, secrets |
+| `Tab` | conteneurs, volumes, réseaux, secrets, registres |
 | `F1` ou `h` | aide |
 | `F2` ou `n` | créer |
 | `F3` ou `e` | éditer avec le formulaire ; dans un formulaire, choisir dans une liste |
@@ -79,10 +80,11 @@ Connectez-vous directement avec ce compte : via `su`, la session systemd utilisa
 
 ## Limites
 
-- Pas encore de gestion des pods, des registres ni des timers
+- Pas encore de gestion des pods ni des timers
 - Les sous-dossiers de `~/.config/containers/systemd/` sont ignorés
 - Modifier un volume ou un réseau déjà créé ne le change pas chez Podman : il faut le recréer
-- Podman ne chiffre pas les secrets : ils sont seulement protégés par les droits du compte
+- Podman ne chiffre ni les secrets ni les identifiants de registre : ils sont seulement protégés par les
+  droits du compte. Pour un registre, préférez un jeton en lecture seule
 - Les courbes repartent de zéro à chaque lancement
 
 ## Licence

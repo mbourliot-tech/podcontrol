@@ -8,6 +8,7 @@ description = "Interface terminal pour gérer des conteneurs Podman rootless ave
 repository = "https://github.com/mbourliot-tech/podcontrol"
 
 [dependencies]
+serde_json = "1"
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
 
 [profile.release]

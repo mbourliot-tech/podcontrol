@@ -2,6 +2,7 @@ mod backend;
 mod form;
 mod host;
 mod quadlet;
+mod registries;
 mod resources;
 mod theme;
 
@@ -22,11 +23,12 @@ use theme::*;
 
 const REFRESH: Duration = Duration::from_secs(2);
 
-const TABS: [(Type, &str); 4] = [
+const TABS: [(Type, &str); 5] = [
     (Type::Container, "conteneurs"),
     (Type::Volume, "volumes"),
     (Type::Network, "réseaux"),
     (Type::Secret, "secrets"),
+    (Type::Registry, "registres"),
 ];
 
 const HELP: &str = "\
@@ -42,7 +44,7 @@ F9  d    supprimer
 F10 q    quitter
     c    console dans le conteneur (exit pour revenir)
 
-Tab         conteneurs / volumes / réseaux / secrets
+Tab         onglet suivant (Maj+Tab : précédent)
 P / M / N   trier par CPU / mémoire / nom
 
 CPU% : 100 % correspond à un cœur entier.
@@ -56,6 +58,7 @@ enum Msg {
     Resources(Type, Result<Vec<Resource>, String>),
     Logs(String, Result<String, String>),
     Done(Result<String, String>),
+    Login(Result<String, String>),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -84,7 +87,7 @@ struct App {
     items: Vec<Item>,
     table: TableState,
     tab: Type,
-    /// Volumes, réseaux ou secrets, selon l'onglet.
+    /// Volumes, réseaux, secrets ou registres, selon l'onglet.
     resources: Vec<Resource>,
     resource_table: TableState,
     sort: Sort,
@@ -230,6 +233,20 @@ impl App {
                     text.retain(|c| c == '\n' || !c.is_control());
                 }
             }
+            Msg::Login(result) => match (&mut self.mode, result) {
+                // La saisie reste à l'écran pour être corrigée.
+                (Mode::Form(form), Err(e)) if form.busy => {
+                    form.busy = false;
+                    form.error = Some(e);
+                }
+                (mode, result) => {
+                    if matches!(mode, Mode::Form(form) if form.busy) {
+                        *mode = Mode::List;
+                    }
+                    self.status = result;
+                    self.refresh();
+                }
+            },
             Msg::Done(result) => {
                 self.status = result;
                 self.refresh();
@@ -283,6 +300,20 @@ impl App {
             },
             Mode::Form(form) => match key.code {
                 KeyCode::Esc if form.picker.is_none() => self.mode = Mode::List,
+                _ if form.busy => {}
+                KeyCode::F(2) | KeyCode::Char('s') if form.ty == Type::Registry && (ctrl || key.code == KeyCode::F(2)) => {
+                    match form.credentials() {
+                        Ok([registry, user, password]) => {
+                            form.busy = true;
+                            form.error = None;
+                            self.spawn(move || {
+                                let result = registries::login(&registry, &user, &password);
+                                Msg::Login(result.map(|_| format!("Connecté à {registry}")))
+                            });
+                        }
+                        Err(e) => form.error = Some(e),
+                    }
+                }
                 KeyCode::F(2) | KeyCode::Char('s') if ctrl || key.code == KeyCode::F(2) => match form.save() {
                     Ok(file) => {
                         let hint = saved_hint(form.ty, form.file.is_none());
@@ -435,6 +466,9 @@ impl App {
         let name = &resource.name;
         match (code, &resource.file) {
             (KeyCode::Char('e' | 't'), Some(file)) => self.open(file.clone(), code, terminal),
+            (KeyCode::Char('e'), _) if resource.ty == Type::Registry => {
+                self.mode = Mode::Form(Form::relogin(name, &resource.info));
+            }
             (KeyCode::Char('e'), _) if resource.ty == Type::Secret => {
                 self.mode = Mode::Form(Form::replace_secret(name));
             }
@@ -444,7 +478,7 @@ impl App {
             (KeyCode::Char('d'), _) if resource.is_builtin() => {
                 self.status = Err("Réseau par défaut de Podman, impossible à supprimer".into());
             }
-            (KeyCode::Char('d'), _) if !resource.used_by.is_empty() => {
+            (KeyCode::Char('d'), _) if !resource.used_by.is_empty() && resource.ty != Type::Registry => {
                 self.status = Err(format!("{name} est utilisé par {} : retirez-le d'abord", resource.used_by.join(", ")));
             }
             // Sans fichier Quadlet, il ne reste que les données à supprimer.
@@ -517,6 +551,14 @@ impl App {
         frame.buffer_mut().set_style(area, Style::new().fg(FG).bg(BG));
         let [body, keys] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(area);
         let labels: &[(&str, &str)] = match &self.mode {
+            Mode::List if self.tab == Type::Registry => &[
+                ("F1", "Aide"),
+                ("F2", "Connecter"),
+                ("F3", "Modifier"),
+                ("F9", "Déconnecter"),
+                ("Tab", " Onglet"),
+                ("F10", "Quitter"),
+            ],
             Mode::List if self.tab == Type::Secret => &[
                 ("F1", "Aide"),
                 ("F2", "Créer"),
@@ -555,6 +597,7 @@ impl App {
             Mode::ConfirmResource(r) if r.ty == Type::Volume && r.exists => {
                 &[("o", " Supprimer le fichier seulement"), ("D", " Effacer aussi les données"), ("Échap", " Annuler")]
             }
+            Mode::ConfirmResource(r) if r.ty == Type::Registry => &[("o", " Se déconnecter"), ("Échap", " Annuler")],
             Mode::ConfirmDelete(_) | Mode::ConfirmResource(_) => &[("o", " Supprimer"), ("Échap", " Annuler")],
             Mode::Invalid { .. } => &[("e", " Corriger"), ("Échap", " Abandonner")],
         };
@@ -593,6 +636,11 @@ impl App {
                         "Supprimer {file} ?\n\no : le fichier seulement, les données restent dans {}.\nD : le fichier et les données.",
                         r.real
                     ),
+                    Type::Registry if r.used_by.is_empty() => format!("Se déconnecter de {file} ?"),
+                    Type::Registry => format!(
+                        "Se déconnecter de {file} ?\n\nSes images privées ne pourront plus être téléchargées pour : {}.",
+                        r.used_by.join(", ")
+                    ),
                     Type::Secret => format!("Supprimer définitivement le secret {file} ?\n\nSa valeur sera perdue."),
                     _ => format!("Supprimer définitivement {file} ?"),
                 };
@@ -621,6 +669,7 @@ impl App {
                     Type::Volume => "nouveau volume".into(),
                     Type::Network => "nouveau réseau".into(),
                     Type::Secret => "nouveau secret".into(),
+                    Type::Registry => "connexion à un registre".into(),
                 });
                 let block = frame_box(&title, CPU_BOX);
                 let inner = block.inner(body);
@@ -678,12 +727,18 @@ impl App {
             return frame.render_widget(frame_box("détail", DETAIL_BOX), area);
         };
         let row = |label: &str, value: &str| Line::from(vec![format!("{label:<8}").fg(DIM), value.to_string().into()]);
+        let used = if r.used_by.is_empty() { "personne".into() } else { r.used_by.join(", ") };
+        if r.ty == Type::Registry {
+            let kept = if r.driver == registries::DURABLE { "conservée au redémarrage" } else { "perdue au redémarrage" };
+            let lines = vec![row("Compte", &r.info), row("Session", kept), row("Utilisé", &used)];
+            let text = Paragraph::new(lines).wrap(Wrap { trim: false });
+            return frame.render_widget(text.block(frame_box(&r.name, DETAIL_BOX)), area);
+        }
         let info = match r.ty {
             Type::Network => "Réseau",
             Type::Secret => "Modifié",
             _ => "Dossier",
         };
-        let used = if r.used_by.is_empty() { "personne".into() } else { r.used_by.join(", ") };
         let lines = vec![
             row("Fichier", r.file.as_deref().unwrap_or("aucun")),
             row("Podman", &r.real),
@@ -697,10 +752,15 @@ impl App {
 
     fn draw_resources(&mut self, frame: &mut Frame, area: Rect) {
         let rows = self.resources.iter().map(|r| {
-            let (state, state_color) = if r.exists { ("créé", OK) } else { ("pas encore", DIM) };
+            let (state, state_color) = match (r.exists, r.ty) {
+                (_, Type::Registry) => ("enregistré", OK),
+                (true, _) => ("créé", OK),
+                (false, _) => ("pas encore", DIM),
+            };
             let (kind, kind_color) = match (&r.file, r.ty) {
                 (Some(_), _) => ("quadlet", INFO),
                 (None, Type::Secret) => ("podman", DIM),
+                (None, Type::Registry) => (r.driver.as_str(), if r.driver == registries::DURABLE { INFO } else { WARN }),
                 (None, _) => ("manuel", DIM),
             };
             let info = if r.ty == Type::Volume { &r.real } else { &r.info };
@@ -715,6 +775,7 @@ impl App {
         let info = match self.tab {
             Type::Network => "SOUS-RÉSEAU",
             Type::Secret => "MODIFIÉ",
+            Type::Registry => "UTILISATEUR",
             _ => "NOM PODMAN",
         };
         let widths = [
@@ -918,9 +979,11 @@ fn state_label(state: &str) -> (&str, Color) {
 
 fn draw_form(frame: &mut Frame, area: Rect, form: &Form) {
     const LABEL: u16 = 24;
-    let error_height = if form.error.is_some() { 4 } else { 0 };
+    let error_height = if form.error.is_some() || form.busy { 4 } else { 0 };
     let [fields, error] = Layout::vertical([Constraint::Min(1), Constraint::Length(error_height)]).areas(area);
-    if let Some(e) = &form.error {
+    if form.busy {
+        frame.render_widget("Connexion au registre…".fg(WARN), error);
+    } else if let Some(e) = &form.error {
         frame.render_widget(Paragraph::new(e.as_str()).fg(BAD).wrap(Wrap { trim: false }), error);
     }
 

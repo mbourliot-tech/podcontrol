@@ -2,7 +2,7 @@
 
 use crate::backend::{self, Type};
 use crate::quadlet::Unit;
-use crate::resources;
+use crate::{registries, resources};
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
 pub struct Field {
@@ -59,12 +59,19 @@ const SECRET: &[Field] = &[
     field("", "", "Valeur, à nouveau", false, ""),
 ];
 
+const REGISTRY: &[Field] = &[
+    field("", "", "Registre", false, "docker.io"),
+    field("", "", "Utilisateur", false, ""),
+    field("", "", "Mot de passe / jeton", false, ""),
+];
+
 fn fields(ty: Type) -> &'static [Field] {
     match ty {
         Type::Container => CONTAINER,
         Type::Volume => VOLUME,
         Type::Network => NETWORK,
         Type::Secret => SECRET,
+        Type::Registry => REGISTRY,
     }
 }
 
@@ -90,6 +97,8 @@ pub struct Form {
     pub selected: usize,
     pub cursor: usize,
     pub error: Option<String>,
+    /// Connexion à un registre en cours.
+    pub busy: bool,
 }
 
 impl Form {
@@ -99,11 +108,15 @@ impl Form {
             Type::Container => "[Unit]\n\n[Container]\n\n[Service]\nTimeoutStartSec=900\n\n[Install]\n",
             Type::Volume => "[Unit]\n\n[Volume]\n",
             Type::Network => "[Unit]\n\n[Network]\n",
-            Type::Secret => "",
+            Type::Secret | Type::Registry => "",
         };
         let fields = fields(ty);
         let rows = fields.iter().enumerate().map(|(field, f)| Row { field, text: f.default.into() }).collect();
-        Form { ty, fields, file: None, picker: None, base: Unit::parse(base), rows, selected: 0, cursor: 0, error: None }
+        let mut form =
+            Form { ty, fields, file: None, picker: None, base: Unit::parse(base), rows, selected: 0, cursor: 0, error: None, busy: false };
+        // Curseur après le texte prérempli.
+        form.select(0);
+        form
     }
 
     /// Nouvelle valeur pour un secret existant.
@@ -114,9 +127,32 @@ impl Form {
         form
     }
 
-    /// Les valeurs de secret ne sont jamais affichées.
+    /// Nouveaux identifiants pour un registre déjà connecté.
+    pub fn relogin(registry: &str, user: &str) -> Self {
+        let mut form = Form::create(Type::Registry);
+        form.file = Some(registry.into());
+        form.rows.remove(0);
+        form.rows[0].text = user.into();
+        form.select(1);
+        form
+    }
+
+    /// Registre, utilisateur et mot de passe saisis, une fois contrôlés.
+    pub fn credentials(&self) -> Result<[String; 3], String> {
+        let text = |field: usize| self.rows.iter().find(|r| r.field == field).map_or("", |r| r.text.as_str());
+        let registry = self.file.as_deref().unwrap_or(text(0).trim());
+        let (user, password) = (text(1).trim(), text(2));
+        registries::check(registry, user, password)?;
+        Ok([registry, user, password].map(String::from))
+    }
+
+    /// Les valeurs confidentielles ne sont jamais affichées.
     pub fn is_masked(&self, row: &Row) -> bool {
-        self.ty == Type::Secret && row.field > 0
+        match self.ty {
+            Type::Secret => row.field > 0,
+            Type::Registry => row.field == 2,
+            _ => false,
+        }
     }
 
     fn save_secret(&self) -> Result<String, String> {
@@ -147,7 +183,7 @@ impl Form {
             rows.extend(values.into_iter().map(|text| Row { field, text }));
         }
         let mut form =
-            Form { ty, fields, file: Some(file.into()), picker: None, base, rows, selected: 0, cursor: 0, error: None };
+            Form { ty, fields, file: Some(file.into()), picker: None, base, rows, selected: 0, cursor: 0, error: None, busy: false };
         form.select(0);
         form
     }
