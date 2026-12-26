@@ -57,7 +57,7 @@ pub struct Config {
 }
 
 impl Config {
-    fn target(&self) -> Target<'_> {
+    pub fn target(&self) -> Target<'_> {
         Target { id: &self.id, address: &self.address, port: self.port, account: &self.account }
     }
 }
@@ -473,13 +473,16 @@ impl Fleet {
     }
 
     /// Ouvre podcontrol dans un terminal de cet ordinateur, ou renvoie la commande à y lancer.
-    #[cfg_attr(not(windows), allow(unused_variables))]
-    pub fn terminal(&self, id: &str, remote: bool) -> Result<Value, String> {
+    pub fn terminal(&self, id: &str, here: bool) -> Result<Value, String> {
         let config = self.machines().get(id).filter(|m| m.config.trusted).map(|m| m.config.clone()).ok_or("")?;
-        // Depuis un autre appareil, le terminal s'ouvrirait sur le mauvais écran.
         #[cfg(windows)]
-        if !remote {
+        if here {
             return ssh::open_terminal(&self.data, &config.target(), &config.user_key).map(|_| json!({})).map_err(|e| e.to_string());
+        }
+        // Sans bureau ouvert ou sans terminal connu, la page donne la commande.
+        #[cfg(target_os = "linux")]
+        if here && ssh::open_terminal(&self.data, &config.target(), &config.user_key) {
+            return Ok(json!({}));
         }
         Ok(json!({"command": format!("ssh -t -p {} {}@{} .local/bin/podcontrol", config.port, config.account, config.address)}))
     }
@@ -726,6 +729,32 @@ fn keep_identity(data: &std::path::Path, id: &str) {
     }
 }
 
+/// Machine d'un lien « podcontrol:open/compte/port/adresse ». N'importe quel site peut en fabriquer un : rien n'est
+/// accepté sans contrôle. Si ce superviseur connaît la machine, sa clé et son identité vérifiée servent aussi.
+#[cfg(windows)]
+pub fn read_link(data: &std::path::Path, link: &str) -> Option<Config> {
+    let mut parts = link.strip_prefix("podcontrol:open/")?.splitn(3, '/');
+    let (account, port, address) = (parts.next()?, parts.next()?.parse().ok().filter(|p| *p != 0)?, parts.next()?);
+    if !is_account(account) || !is_address(address) {
+        return None;
+    }
+    let known: Vec<Config> = fs::read_to_string(data.join("machines.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let known = known.into_iter().find(|c| c.trusted && (&*c.address, c.port, &*c.account) == (address, port, account));
+    Some(known.unwrap_or_else(|| Config {
+        id: String::new(),
+        name: String::new(),
+        address: address.into(),
+        port,
+        account: account.into(),
+        public_key: String::new(),
+        key_type: String::new(),
+        fingerprint: String::new(),
+        trusted: false,
+        user_key: String::new(),
+        group: String::new(),
+    }))
+}
+
 /// Ces deux valeurs sont passées à ssh : un tiret en tête serait lu comme une option.
 fn is_address(text: &str) -> bool {
     !text.is_empty()
@@ -795,6 +824,17 @@ mod tests {
         for bad in ["", "-oProxyCommand=x", "a b", "a;b", "a@b", "é"] {
             assert!(!is_address(bad), "{bad}");
             assert!(!is_account(bad), "{bad}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn reads_only_plain_links() {
+        let read = |link| read_link(std::path::Path::new("absent"), link).map(|c| (c.account, c.port, c.address));
+        assert_eq!(read("podcontrol:open/web/22/192.0.2.1"), Some(("web".into(), 22, "192.0.2.1".into())));
+        for bad in ["", "podcontrol:", "podcontrol:open/web/22", "podcontrol:open/web/0/a", "podcontrol:open/web/22/a/b", "podcontrol:open/-oX/22/a",
+            "podcontrol:open/web/22/-oX", "podcontrol:open/web/22/a b", "podcontrol:open/web/22/a%20b", "podcontrol:open/web/22/a\"&calc", "http://a"] {
+            assert_eq!(read(bad), None, "{bad}");
         }
     }
 }

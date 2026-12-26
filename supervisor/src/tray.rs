@@ -1,9 +1,11 @@
 //! Icône près de l'horloge de Windows : menu, couleur selon l'état du parc et notifications.
 
 use crate::alerts::{Line, describe, next_events, summary};
+use crate::fleet::read_link;
+use crate::ssh;
 use crate::web::App;
 use std::os::windows::ffi::OsStrExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -25,6 +27,7 @@ const OPEN: usize = 1;
 const NOTIFY: usize = 2;
 const AUTOSTART: usize = 3;
 const QUIT: usize = 4;
+const LINKS: usize = 5;
 struct Tray {
     app: Arc<App>,
     /// Présent quand les notifications sont coupées.
@@ -236,6 +239,8 @@ unsafe fn menu(window: HWND) {
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         AppendMenuW(menu, MF_STRING | check(!tray.quiet.exists()), NOTIFY, wide("Notifications").as_ptr());
         AppendMenuW(menu, MF_STRING | check(autostart()), AUTOSTART, wide(say("Démarrer avec Windows", "Start with Windows")).as_ptr());
+        let text = say("Ouvrir le terminal depuis un autre superviseur", "Open the terminal from another supervisor");
+        AppendMenuW(menu, MF_STRING | check(links()), LINKS, wide(text).as_ptr());
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         AppendMenuW(menu, MF_STRING, QUIT, wide(say("Quitter", "Quit")).as_ptr());
         SetMenuDefaultItem(menu, OPEN as u32, 0);
@@ -256,6 +261,7 @@ fn command(window: HWND, id: usize) {
         NOTIFY if tray.quiet.exists() => drop(fs::remove_file(&tray.quiet)),
         NOTIFY => drop(fs::write(&tray.quiet, "")),
         AUTOSTART => set_autostart(!autostart()),
+        LINKS => set_links(!links()),
         QUIT => {
             unsafe { Shell_NotifyIconW(NIM_DELETE, &icon_data(window)) };
             std::process::exit(0);
@@ -268,13 +274,22 @@ fn command(window: HWND, id: usize) {
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
 fn autostart() -> bool {
-    unsafe { RegGetValueW(HKEY_CURRENT_USER, wide(RUN).as_ptr(), wide(NAME).as_ptr(), RRF_RT_REG_SZ, null_mut(), null_mut(), null_mut()) == 0 }
+    has_value(RUN, NAME)
+}
+
+fn has_value(key: &str, name: &str) -> bool {
+    unsafe { RegGetValueW(HKEY_CURRENT_USER, wide(key).as_ptr(), wide(name).as_ptr(), RRF_RT_REG_SZ, null_mut(), null_mut(), null_mut()) == 0 }
+}
+
+/// `value` se termine par un zéro.
+fn set_value(key: &str, name: &str, value: &[u16]) {
+    let size = size_of_val(value) as u32;
+    unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, wide(key).as_ptr(), wide(name).as_ptr(), REG_SZ, value.as_ptr().cast(), size) };
 }
 
 fn set_autostart(on: bool) {
-    let (key, name) = (wide(RUN), wide(NAME));
     if !on {
-        unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr()) };
+        unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, wide(RUN).as_ptr(), wide(NAME).as_ptr()) };
         return;
     }
     let Ok(program) = env::current_exe() else { return };
@@ -286,8 +301,54 @@ fn set_autostart(on: bool) {
         line.extend("\" ".encode_utf16());
     }
     line.extend("--no-browser\0".encode_utf16());
-    let size = (line.len() * 2) as u32;
-    unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), REG_SZ, line.as_ptr().cast(), size) };
+    set_value(RUN, NAME, &line);
+}
+
+/// Liens « podcontrol: » de cet utilisateur : le navigateur les confie à ce programme, après accord.
+const LINK: &str = r"Software\Classes\podcontrol";
+const LINK_COMMAND: &str = r"Software\Classes\podcontrol\shell\open\command";
+
+fn links() -> bool {
+    has_value(LINK_COMMAND, "")
+}
+
+fn set_links(on: bool) {
+    if !on {
+        unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, wide(LINK).as_ptr()) };
+        return;
+    }
+    let Ok(program) = env::current_exe() else { return };
+    let line: Vec<u16> = [b'"' as u16].into_iter().chain(program.as_os_str().encode_wide()).chain(wide("\" --open \"%1\"")).collect();
+    set_value(LINK, "", &wide("URL:podcontrol"));
+    set_value(LINK, "URL Protocol", &wide(""));
+    set_value(LINK_COMMAND, "", &line);
+}
+
+/// Ouvre podcontrol sur la machine d'un lien. La première fois, l'utilisateur doit accepter la machine.
+pub fn open_link(data: &Path, link: &str) -> Result<(), String> {
+    let config = read_link(data, link).ok_or_else(|| say("Ce lien n'est pas valable.", "This link is not valid."))?;
+    let machine = format!("{}@{} {}", config.account, config.address, config.port);
+    let file = data.join("links");
+    let accepted = fs::read_to_string(&file).unwrap_or_default();
+    if !accepted.lines().any(|l| l == machine) {
+        let question = format!(
+            "{}\n\n{}@{}  (port {})\n\n{}",
+            say("Une page web demande d'ouvrir podcontrol sur cette machine :", "A web page asks to open podcontrol on this machine:"),
+            config.account,
+            config.address,
+            config.port,
+            say(
+                "Acceptez seulement si vous venez de cliquer sur « Ouvrir podcontrol ». La question ne sera plus posée pour cette machine.",
+                "Accept only if you have just clicked \"Open podcontrol\". You will not be asked again for this machine."
+            )
+        );
+        let style = MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_SETFOREGROUND;
+        if unsafe { MessageBoxW(null_mut(), wide(&question).as_ptr(), wide(NAME).as_ptr(), style) } != IDYES {
+            return Ok(());
+        }
+        fs::write(file, accepted + &machine + "\n").map_err(|e| e.to_string())?;
+    }
+    ssh::open_terminal(data, &config.target(), &config.user_key).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

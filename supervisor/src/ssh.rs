@@ -109,7 +109,8 @@ pub async fn identity(data: &Path, target: &Target<'_>) -> Result<(String, Strin
 }
 
 /// Ouvre podcontrol dans un terminal, avec l'accès SSH de l'utilisateur : sa clé, sa configuration ou son mot de
-/// passe. La clé du superviseur, limitée, ne sert pas ici.
+/// passe. La clé du superviseur, limitée, ne sert pas ici. Sans id, la machine est inconnue ici : ssh demande à
+/// l'utilisateur de vérifier son identité, puis la retient dans ses propres fichiers.
 #[cfg(windows)]
 pub fn open_terminal(data: &Path, target: &Target, user_key: &str) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
@@ -119,11 +120,14 @@ pub fn open_terminal(data: &Path, target: &Target, user_key: &str) -> std::io::R
     let wide = |text: &std::ffi::OsStr| -> Vec<u16> { text.encode_wide().chain([0]).collect() };
     // Les valeurs passent par des variables lues en dernier (!NOM!) : cmd ne les interprète jamais.
     let key = if user_key.is_empty() { "" } else { "-o IdentitiesOnly=yes -i \"!PC_KEY!\" " };
+    let identity = match target.id {
+        "" => String::new(),
+        id => format!("-o HostKeyAlias={ALIAS} -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o UserKnownHostsFile=keys/{id}.host "),
+    };
     let line = format!(
-        "cmd.exe /d /v:on /s /c \"title podcontrol !PC_TARGET!& \"!SystemRoot!\\System32\\OpenSSH\\ssh.exe\" -t {key}\
-         -o HostKeyAlias={ALIAS} -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o UserKnownHostsFile=keys/{}.host \
+        "cmd.exe /d /v:on /s /c \"title podcontrol !PC_TARGET!& \"!SystemRoot!\\System32\\OpenSSH\\ssh.exe\" -t {key}{identity}\
          -p {} !PC_TARGET! .local/bin/podcontrol& if errorlevel 1 pause\"",
-        target.id, target.port
+        target.port
     );
     let mut variables: Vec<_> = std::env::vars_os().filter(|(name, _)| !name.is_empty()).collect();
     variables.push(("PC_KEY".into(), user_key.into()));
@@ -146,6 +150,49 @@ pub fn open_terminal(data: &Path, target: &Target, user_key: &str) -> std::io::R
         CloseHandle(process.hProcess);
     }
     Ok(())
+}
+
+/// La même chose sur le bureau Linux de ce compte. Faux s'il n'y a pas de bureau ouvert ou pas de terminal connu.
+#[cfg(target_os = "linux")]
+pub fn open_terminal(data: &Path, target: &Target, user_key: &str) -> bool {
+    use std::process::Command;
+    // Le service démarre avant le bureau : c'est systemd qui connaît l'écran, et qui lance le terminal hors du service.
+    let systemctl = |args: &[&str]| Command::new("systemctl").arg("--user").args(args).output().ok();
+    let screen = systemctl(&["show-environment"]).map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+    if !screen.lines().any(|l| l.starts_with("DISPLAY=") || l.starts_with("WAYLAND_DISPLAY=")) {
+        return false;
+    }
+    let mut ssh: Vec<String> = ["ssh", "-t"].map(String::from).into();
+    if !user_key.is_empty() {
+        ssh.extend(["-o", "IdentitiesOnly=yes", "-i", user_key].map(String::from));
+    }
+    let known = format!("UserKnownHostsFile=\"{}\"", data.join("keys").join(format!("{}.host", target.id)).display());
+    for option in [&format!("HostKeyAlias={ALIAS}"), "StrictHostKeyChecking=yes", "UpdateHostKeys=no", &known] {
+        ssh.extend(["-o".into(), option.to_string()]);
+    }
+    ssh.extend(["-p".into(), target.port.to_string(), format!("{}@{}", target.account, target.address), ".local/bin/podcontrol".into()]);
+
+    let folders = std::env::var_os("PATH").unwrap_or_default();
+    let exists = |name: &str| std::env::split_paths(&folders).any(|f| f.join(name).exists());
+    let terminals = [("xdg-terminal-exec", ""), ("x-terminal-emulator", "-e"), ("gnome-terminal", "--"), ("ptyxis", "--"), ("konsole", "-e"), ("xfce4-terminal", "-x"), ("xterm", "-e")];
+    for (terminal, option) in terminals.into_iter().filter(|(name, _)| exists(name)) {
+        let unit = format!("podcontrol-terminal-{}", crate::random_hex(4));
+        let mut command = Command::new("systemd-run");
+        command.args(["--user", "--quiet", "--unit", &unit, terminal]).args(Some(option).filter(|o| !o.is_empty()));
+        // En cas d'erreur, la fenêtre reste ouverte pour qu'on puisse la lire.
+        command.args(["sh", "-c", "\"$@\" || { echo; printf '[Enter] '; read -r _; }", "sh"]).args(&ssh);
+        if !command.status().is_ok_and(|s| s.success()) {
+            continue;
+        }
+        // Un écran fermé entre-temps, par exemple : le terminal s'arrête aussitôt.
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        let failed = systemctl(&["is-failed", "--quiet", &unit]).is_some_and(|o| o.status.success());
+        if !failed {
+            return true;
+        }
+        systemctl(&["reset-failed", &unit]);
+    }
+    false
 }
 
 pub fn last_line(text: &str) -> String {

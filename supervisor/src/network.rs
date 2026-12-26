@@ -2,6 +2,8 @@
 
 use crate::replace_file;
 use crate::web::{App, router};
+use axum::extract::connect_info::Connected;
+use axum::serve::IncomingStream;
 use serde_json::{Value, json};
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
@@ -106,7 +108,7 @@ async fn start(app: &Arc<App>) -> Result<(), String> {
     let tcp = TcpListener::bind(("0.0.0.0", network.port)).await.map_err(|e| format!("port {}: {e}", network.port))?;
     let address = tcp.local_addr().map_err(|e| e.to_string())?;
     let (ready, connections) = mpsc::channel(32);
-    let serve = axum::serve(Secure { connections, address }, router(app.clone(), true));
+    let serve = axum::serve(Secure { connections, address }, router(app.clone(), true).into_make_service_with_connect_info::<Peer>());
     let task = tokio::spawn(async move {
         tokio::select! {
             _ = accept(tcp, TlsAcceptor::from(Arc::new(config)), ready) => {}
@@ -168,6 +170,23 @@ impl axum::serve::Listener for Secure {
 
     fn local_addr(&self) -> io::Result<SocketAddr> {
         Ok(self.address)
+    }
+}
+
+/// D'où vient une connexion du réseau.
+#[derive(Clone, Copy)]
+pub struct Peer(SocketAddr);
+
+impl Peer {
+    /// Vrai pour un navigateur ouvert sur cette machine, avec son adresse du réseau.
+    pub fn is_here(self) -> bool {
+        self.0.ip().is_loopback() || my_address().is_some_and(|a| self.0.ip() == a)
+    }
+}
+
+impl Connected<IncomingStream<'_, Secure>> for Peer {
+    fn connect_info(stream: IncomingStream<'_, Secure>) -> Self {
+        Peer(*stream.remote_addr())
     }
 }
 

@@ -2,10 +2,10 @@
 
 use crate::alerts::Alerts;
 use crate::fleet::{Edit, Fleet, now};
-use crate::network::{self, Network};
+use crate::network::{self, Network, Peer};
 use crate::{hex, random_hex, replace_file};
 use argon2::Argon2;
-use axum::extract::{Extension, Path, Request, State};
+use axum::extract::{ConnectInfo, Extension, Path, Request, State};
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -301,8 +301,14 @@ async fn identity(State(app): Shared, Path(id): Path<String>) -> Result<Json<Val
     renewed.map(Json).map_err(|(code, detail)| failure(StatusCode::BAD_REQUEST, code, &detail))
 }
 
-async fn terminal(State(app): Shared, Extension(remote): Extension<Remote>, Path(id): Path<String>) -> Result<Json<Value>, Failure> {
-    app.fleet.terminal(&id, remote.0).map(Json).map_err(|e| failure(StatusCode::BAD_REQUEST, "failed", &e))
+async fn terminal(State(app): Shared, Extension(remote): Extension<Remote>, peer: Option<Extension<ConnectInfo<Peer>>>, headers: HeaderMap, Path(id): Path<String>) -> Result<Json<Value>, Failure> {
+    // Depuis un autre appareil, le terminal s'ouvrirait sur le mauvais écran. Un passage SSH se voit à son port différent.
+    let here = match peer {
+        Some(Extension(ConnectInfo(peer))) => peer.is_here(),
+        None => !remote.0 && headers.get(header::HOST).and_then(|h| h.to_str().ok()?.split(':').nth(1)) == Some(&app.port.to_string()),
+    };
+    let opened = tokio::task::spawn_blocking(move || app.fleet.terminal(&id, here)).await.unwrap_or_else(|e| Err(e.to_string()));
+    opened.map(Json).map_err(|e| failure(StatusCode::BAD_REQUEST, "failed", &e))
 }
 
 async fn reconnect(State(app): Shared, Path(id): Path<String>) -> Result<Json<Value>, Failure> {

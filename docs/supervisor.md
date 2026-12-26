@@ -21,7 +21,8 @@ The program is not signed: Windows may show a warning the first time. `SHA256SUM
 ## On Windows
 
 There is no window: the supervisor lives in an icon near the clock, whose top block turns red when something is wrong.
-Click it to open the page; right-click for the menu: open, notifications, start with Windows (off by default), quit.
+Click it to open the page; right-click for the menu: open, notifications, start with Windows (off by default),
+[terminal from another supervisor](#open-podcontrol) (off by default), quit.
 
 Windows notifications tell you, even with the page closed, when a container fails, stops by itself or recovers, when a
 machine is unreachable or back, and when a disk is almost full. Events that come together make a single notification.
@@ -64,8 +65,15 @@ everything the page does not do: create, edit, files, volumes, timers. It uses y
 supervisor, which stays restricted. Under "Edit", you can choose the SSH key to use; without one, your SSH configuration
 or the password of the account is used. podcontrol must be in `~/.local/bin`.
 
-From another device, or when the supervisor runs on Linux, the page gives the command to run instead: a web page cannot open a
-terminal on your computer.
+On Linux, this works when the browser runs on the desktop of the supervisor's machine, with the same account. From another
+device, the page gives the command to run instead: a web page cannot open a terminal on your computer.
+
+On a Windows PC, one click can still be enough. Install `podcontrol-supervisor.exe` on that PC, start it, right-click its icon
+and choose "Open the terminal from another supervisor". The browser then hands `podcontrol:` links to this program, after asking
+you. This is off by default and only for your Windows account. The program asks before opening a machine for the first time,
+accepts nothing but an account, a port and an address, and always runs the same command. If that PC also follows the machine, the
+SSH key and the verified identity it knows are used. It does not need to keep running. If you move the program, turn the option
+off and on again.
 
 At the top of the page, a green dot beats at each sign of life from the supervisor, at least every 5 seconds, with the
 time of the last one. It turns red when the supervisor stops answering.
@@ -145,4 +153,5 @@ In `%LOCALAPPDATA%\podcontrol-supervisor` on Windows, `~/.local/state/podcontrol
 | `events.jsonl` | events and actions |
 | `alerts.json` | address of the alerts: keep it private |
 | `network`, `tls.crt`, `tls.key` | access from the local network and its certificate: keep the key private |
+| `links` | on Windows, machines you accepted to open from another supervisor |
 | `history/` | 7 days of averages for each machine |

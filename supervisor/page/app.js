@@ -5,7 +5,7 @@ const TEXT = {
     settings: 'Réglages', network: 'Accès depuis le réseau local', netOff: 'Coupé : la page ne s\'ouvre que sur ce PC.', netOn: 'Ouvert : la page s\'ouvre aussi depuis les autres appareils de votre réseau, à cette adresse :', netWho: 'La connexion est chiffrée et les adresses d\'Internet sont refusées. Toute personne du réseau qui a votre mot de passe aura les mêmes droits que vous.', netFire: 'Windows peut demander une autorisation : acceptez pour les réseaux privés. Si la page ne s\'ouvre pas depuis un autre appareil, vérifiez dans les paramètres de Windows que votre réseau est classé « privé ».', netWarn: 'La première fois, le navigateur affiche un avertissement : c\'est normal, le certificat est fait par ce programme. Avant de continuer, vérifiez dans le navigateur que son empreinte SHA-256 est celle-ci :', netOpen: 'Ouvrir au réseau local', netClose: 'Couper l\'accès', netHere: 'Se règle seulement sur la machine du superviseur. Sous Linux : podcontrol-supervisor install', netFail: 'Ouverture impossible :',
     alive: 'En marche', dead: 'Ne répond plus', aliveText: 'Le superviseur fonctionne. Dernier signe de vie :', deadText: 'Aucun signe de vie du superviseur depuis :',
     group: 'Groupe (facultatif)', groupHint: 'production, essais, client…', allGroups: 'Toutes', noGroup: 'Sans groupe', groups: 'Groupes', manyOffline: n => n + ' machines injoignables', manyOnline: n => n + ' machines revenues',
-    open: 'Ouvrir podcontrol', opened: 'podcontrol s\'ouvre dans un terminal', openText: 'Lancez cette commande dans un terminal de votre ordinateur :', openWhy: 'Une page web n\'a pas le droit d\'ouvrir elle-même un terminal sur votre ordinateur. La commande utilise votre accès SSH ; la clé du superviseur, limitée, ne permet pas d\'ouvrir de terminal.', wrongAccount: 'Rien n\'est fait. Lancez cette commande avec le compte ', edit: 'Modifier', editTitle: 'Modifier la machine', userKey: 'Votre clé SSH pour ouvrir podcontrol (facultatif)', userKeyText: 'Chemin de la clé sur ce PC, par exemple ~/.ssh/id_ed25519. Vide : votre configuration SSH, ou le mot de passe du compte.', accountText: 'Avec un autre compte, il faudra autoriser le superviseur à nouveau.',
+    open: 'Ouvrir podcontrol', opened: 'podcontrol s\'ouvre dans un terminal', openText: 'Lancez cette commande dans un terminal de votre ordinateur :', linkHow: 'Pour que le terminal s\'ouvre tout seul, il faut podcontrol-supervisor sur ce PC : clic droit sur son icône près de l\'horloge, puis « Ouvrir le terminal depuis un autre superviseur ». À faire une seule fois.', linkOr: 'Sinon, lancez cette commande vous-même :', linkAsked: 'Ouverture demandée à ce PC.', linkNot: 'Rien ne s\'ouvre ?', openWhy: 'Une page web n\'a pas le droit d\'ouvrir elle-même un terminal sur votre ordinateur. La commande utilise votre accès SSH ; la clé du superviseur, limitée, ne permet pas d\'ouvrir de terminal.', wrongAccount: 'Rien n\'est fait. Lancez cette commande avec le compte ', edit: 'Modifier', editTitle: 'Modifier la machine', userKey: 'Votre clé SSH pour ouvrir podcontrol (facultatif)', userKeyText: 'Chemin de la clé sur ce PC, par exemple ~/.ssh/id_ed25519. Vide : votre configuration SSH, ou le mot de passe du compte.', accountText: 'Avec un autre compte, il faudra autoriser le superviseur à nouveau.',
     renew: 'Vérifier la nouvelle identité', renewTitle: 'La machine a changé d\'identité', renewText: 'C\'est normal si vous l\'avez réinstallée. Sinon, arrêtez-vous là : une autre machine répond peut-être à sa place.', renewText2: 'Si vous continuez, vous devrez vérifier sa nouvelle empreinte et autoriser le superviseur, comme pour une nouvelle machine. Les courbes sont gardées.', renewGo: 'Je l\'ai réinstallée, continuer',
     changePassword: 'Changer le mot de passe', oldPassword: 'Mot de passe actuel', newPassword: 'Nouveau mot de passe', passwordDone: 'Mot de passe changé, les autres sessions sont fermées',
     ranges: { 7200: '2 heures', 86400: '24 heures', 604800: '7 jours' }, average: p => 'moyenne ' + p, period: 'Période des courbes',
@@ -48,7 +48,7 @@ const TEXT = {
     settings: 'Settings', network: 'Access from the local network', netOff: 'Off: the page only opens on this PC.', netOn: 'On: the page also opens from the other devices of your network, at this address:', netWho: 'The connection is encrypted and Internet addresses are refused. Anyone on the network who has your password will have the same rights as you.', netFire: 'Windows may ask for a permission: accept for private networks. If the page does not open from another device, check in the Windows settings that your network is set to "private".', netWarn: 'The first time, the browser shows a warning: this is normal, the certificate is made by this program. Before you continue, check in the browser that its SHA-256 fingerprint is this one:', netOpen: 'Open to the local network', netClose: 'Turn off access', netHere: 'Can only be changed on the supervisor\'s machine. On Linux: podcontrol-supervisor install', netFail: 'Could not open:',
     alive: 'Running', dead: 'Not responding', aliveText: 'The supervisor is running. Last sign of life:', deadText: 'No sign of life from the supervisor since:',
     group: 'Group (optional)', groupHint: 'production, tests, client…', allGroups: 'All', noGroup: 'No group', groups: 'Groups', manyOffline: n => n + ' machines unreachable', manyOnline: n => n + ' machines back',
-    open: 'Open podcontrol', opened: 'podcontrol is opening in a terminal', openText: 'Run this command in a terminal on your computer:', openWhy: 'A web page is not allowed to open a terminal on your computer by itself. The command uses your own SSH access; the key of the supervisor is restricted and cannot open a terminal.', wrongAccount: 'Nothing done. Run this command with the account ', edit: 'Edit', editTitle: 'Edit the machine', userKey: 'Your SSH key to open podcontrol (optional)', userKeyText: 'Path of the key on this PC, for example ~/.ssh/id_ed25519. Empty: your SSH configuration, or the password of the account.', accountText: 'With another account, the supervisor must be authorized again.',
+    open: 'Open podcontrol', opened: 'podcontrol is opening in a terminal', openText: 'Run this command in a terminal on your computer:', linkHow: 'For the terminal to open by itself, podcontrol-supervisor must be on this PC: right-click its icon near the clock, then "Open the terminal from another supervisor". Only once.', linkOr: 'Or run this command yourself:', linkAsked: 'Asked this PC to open the terminal.', linkNot: 'Nothing opens?', openWhy: 'A web page is not allowed to open a terminal on your computer by itself. The command uses your own SSH access; the key of the supervisor is restricted and cannot open a terminal.', wrongAccount: 'Nothing done. Run this command with the account ', edit: 'Edit', editTitle: 'Edit the machine', userKey: 'Your SSH key to open podcontrol (optional)', userKeyText: 'Path of the key on this PC, for example ~/.ssh/id_ed25519. Empty: your SSH configuration, or the password of the account.', accountText: 'With another account, the supervisor must be authorized again.',
     renew: 'Check the new identity', renewTitle: 'The machine\'s identity has changed', renewText: 'This is normal if you reinstalled it. If not, stop here: another machine may be answering instead.', renewText2: 'If you continue, you will have to check its new fingerprint and authorize the supervisor, as for a new machine. The curves are kept.', renewGo: 'I reinstalled it, continue',
     changePassword: 'Change the password', oldPassword: 'Current password', newPassword: 'New password', passwordDone: 'Password changed, other sessions are closed',
     ranges: { 7200: '2 hours', 86400: '24 hours', 604800: '7 days' }, average: p => 'average ' + p, period: 'Period of the curves',
@@ -91,7 +91,7 @@ let lang = localStorage.getItem('lang') || (navigator.language.startsWith('fr') 
 let T = TEXT[lang];
 const root = document.getElementById('root'), $ = id => document.getElementById(id);
 const machines = new Map();
-let events = [], filter = '', source = null, minPassword = 10, local = true, view = null;
+let events = [], filter = '', source = null, minPassword = 10, local = true, view = null, version = '';
 if (localStorage.getItem('theme')) document.documentElement.dataset.theme = localStorage.getItem('theme');
 
 /* Outils. Tout texte reçu passe par textContent : il n'est jamais lu comme du HTML. */
@@ -288,7 +288,9 @@ async function start() {
   document.documentElement.lang = lang; document.title = T.title;
   let s;
   try { s = await api('GET', 'session'); } catch { root.replaceChildren(h('p', { class: 'lost' }, T.lost)); return setTimeout(start, 3000); }
-  minPassword = s.min_password; local = s.local;
+  // Superviseur mis à jour : cet onglet a encore l'ancienne page.
+  if (version && version !== s.version) return location.reload();
+  version = s.version; minPassword = s.min_password; local = s.local;
   if (s.setup) {
     const code = new URLSearchParams(location.hash.slice(1)).get('setup');
     return alone(T.setup, [h('p', {}, T.setupText),
@@ -579,7 +581,13 @@ async function openTerminal(m) {
   try {
     const answer = await api('POST', 'machines/' + m.config.id + '/terminal');
     if (!answer.command) return toast(T.opened);
-    dialog(T.open, h('p', {}, T.openText), command(answer.command), h('p', { class: 'soft' }, T.openWhy), h('div', { class: 'actions' }, h('button', { onclick: closeOf }, T.close)));
+    const c = m.config, windows = navigator.userAgent.includes('Windows');
+    const show = () => dialog(T.open, windows ? h('p', {}, T.linkHow) : null, h('p', {}, windows ? T.linkOr : T.openText), command(answer.command), h('p', { class: 'soft' }, T.openWhy), h('div', { class: 'actions' }, h('button', { onclick: closeOf }, T.close)));
+    if (!windows) return show();
+    // Le navigateur confie ce lien au programme installé sur ce PC. La page ne peut pas savoir s'il y est.
+    const link = h('a', { href: 'podcontrol:open/' + c.account + '/' + c.port + '/' + c.address, hidden: true });
+    document.body.append(link); link.click(); link.remove();
+    toast([T.linkAsked, h('button', { onclick: e => { e.target.closest('.toast').remove(); show(); } }, T.linkNot)], false, 15000);
   } catch (x) { toast(explain(x), true); }
 }
 /* Fenêtre avec un formulaire : l'erreur reste affichée, la fenêtre se ferme si tout va bien. */
@@ -645,9 +653,9 @@ function passwordDialog() {
     return () => toast(T.passwordDone);
   });
 }
-function toast(text, bad) {
+function toast(text, bad, time = bad ? 9000 : 4000) {
   const e = h('div', { class: 'toast' + (bad ? ' bad' : ''), role: 'status' }, text);
-  document.querySelector('.toast')?.remove(); document.body.append(e); setTimeout(() => e.remove(), bad ? 9000 : 4000);
+  document.querySelector('.toast')?.remove(); document.body.append(e); setTimeout(() => e.remove(), time);
 }
 /* Lancer part tout de suite ; arrêter et relancer coupent un service, donc demandent confirmation. */
 function act(id, container, verb) {

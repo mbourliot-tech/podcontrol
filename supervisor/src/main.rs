@@ -73,6 +73,13 @@ async fn main() {
     tray::attach_console();
     let (mut port, mut data, mut browser) = (8095u16, data_dir(), true);
     let mut args = env::args().skip(1).peekable();
+    #[cfg(windows)]
+    if args.next_if(|a| a == "--open").is_some() {
+        // Appelé par Windows pour un lien d'une page web : rien d'autre n'est accepté sur la ligne.
+        let (Some(link), None, Some(data)) = (args.next(), args.next(), data) else { usage() };
+        tray::open_link(&data, &link).unwrap_or_else(|e| fail(&e));
+        return;
+    }
     #[cfg(target_os = "linux")]
     let command = args.next_if(|a| a == "install" || a == "uninstall");
     while let Some(arg) = args.next() {
