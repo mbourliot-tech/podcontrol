@@ -20,9 +20,8 @@ use std::time::Duration;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::{Stream, StreamExt};
 
-const COOKIE: &str = "podcontrol_supervisor";
 const SESSION: u64 = 12 * 3600;
-const MIN_PASSWORD: usize = 10;
+pub const MIN_PASSWORD: usize = 10;
 /// Signe de vie envoyé aux pages quand il n'y a rien d'autre à dire.
 const ALIVE: Duration = Duration::from_secs(5);
 
@@ -34,6 +33,8 @@ pub struct App {
     /// « sel:empreinte » du mot de passe, vide avant le premier réglage.
     password: Mutex<String>,
     setup: String,
+    /// Nom du cookie, différent à chaque lancement : deux superviseurs ouverts sur 127.0.0.1 le partageraient.
+    cookie: String,
     /// Sessions ouvertes et leur heure de fin.
     sessions: Mutex<HashMap<String, u64>>,
     /// Un seul essai de mot de passe à la fois, ici et depuis le réseau : le réseau ne peut pas bloquer ce PC.
@@ -61,6 +62,7 @@ impl App {
             port,
             password: Mutex::new(password),
             setup: random_hex(8),
+            cookie: format!("podcontrol_{}", random_hex(4)),
             sessions: Mutex::default(),
             trying: Default::default(),
         })
@@ -76,6 +78,12 @@ impl App {
     pub fn page(&self) -> String {
         let code = self.setup_code().map(|c| format!("#setup={c}")).unwrap_or_default();
         format!("http://127.0.0.1:{}/{code}", self.port)
+    }
+
+    /// Session donnée par le navigateur.
+    fn token<'a>(&self, headers: &'a HeaderMap) -> Option<&'a str> {
+        let cookies = headers.get(header::COOKIE)?.to_str().ok()?;
+        cookies.split(';').find_map(|c| c.trim().strip_prefix(&*self.cookie)?.strip_prefix('='))
     }
 
     fn is_open(&self, token: &str) -> bool {
@@ -94,15 +102,8 @@ impl App {
     }
 
     async fn set_password(&self, password: &str) -> Result<(), Failure> {
-        let salt = random_hex(16);
-        let digest = digest(password.into(), salt.clone()).await;
-        if digest.is_empty() {
-            return Err(failure(StatusCode::INTERNAL_SERVER_ERROR, "failed", ""));
-        }
-        let stored = format!("{salt}:{digest}");
-        replace_file(self.data.join("password"), &stored)
-            .map_err(|e| failure(StatusCode::INTERNAL_SERVER_ERROR, "failed", &e.to_string()))?;
-        *self.password.lock().unwrap() = stored;
+        let stored = store_password(&self.data, password).await;
+        *self.password.lock().unwrap() = stored.map_err(|e| failure(StatusCode::INTERNAL_SERVER_ERROR, "failed", &e))?;
         Ok(())
     }
 
@@ -111,14 +112,21 @@ impl App {
         let mut sessions = self.sessions.lock().unwrap();
         sessions.retain(|_, end| *end > now());
         sessions.insert(token.clone(), now() + SESSION);
-        let cookie = format!("{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={SESSION}{}", if remote { "; Secure" } else { "" });
+        let cookie = format!("{}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={SESSION}{}", self.cookie, if remote { "; Secure" } else { "" });
         ([(header::SET_COOKIE, cookie)], Json(json!({}))).into_response()
     }
 }
 
-fn token(headers: &HeaderMap) -> Option<&str> {
-    let cookies = headers.get(header::COOKIE)?.to_str().ok()?;
-    cookies.split(';').find_map(|c| c.trim().strip_prefix(COOKIE)?.strip_prefix('='))
+/// Écrit l'empreinte du mot de passe et la renvoie.
+pub async fn store_password(data: &std::path::Path, password: &str) -> Result<String, String> {
+    let salt = random_hex(16);
+    let digest = digest(password.into(), salt.clone()).await;
+    if digest.is_empty() {
+        return Err("argon2".into());
+    }
+    let stored = format!("{salt}:{digest}");
+    replace_file(data.join("password"), &stored).map_err(|e| e.to_string())?;
+    Ok(stored)
 }
 
 async fn digest(password: String, salt: String) -> String {
@@ -163,8 +171,9 @@ async fn guard(State((app, remote)): State<(Arc<App>, Remote)>, mut request: Req
     let headers = request.headers();
     let text = |name| headers.get(name).and_then(|v| v.to_str().ok());
     // Un site extérieur peut faire pointer son nom vers 127.0.0.1 : seul le nom demandé le trahit.
+    // Le port peut différer : un passage SSH en utilise parfois un autre.
     let host = text(header::HOST).unwrap_or_default();
-    let known = if remote.0 { app.network.is_open() && app.network.is_host(host) } else { [format!("127.0.0.1:{}", app.port), format!("localhost:{}", app.port)].iter().any(|l| l == host) };
+    let known = if remote.0 { app.network.is_open() && app.network.is_host(host) } else { ["127.0.0.1", "localhost"].contains(&host.split(':').next().unwrap_or_default()) };
     let scheme = if remote.0 { "https://" } else { "http://" };
     let same_origin = text(header::ORIGIN).is_none_or(|o| o.strip_prefix(scheme) == Some(host));
     let path = request.uri().path();
@@ -177,7 +186,7 @@ async fn guard(State((app, remote)): State<(Arc<App>, Remote)>, mut request: Req
         StatusCode::FORBIDDEN.into_response()
     } else if remote.0 && here_only {
         failure(StatusCode::FORBIDDEN, "here-only", "").into_response()
-    } else if !public && !token(headers).is_some_and(|t| app.is_open(t)) {
+    } else if !public && !app.token(headers).is_some_and(|t| app.is_open(t)) {
         failure(StatusCode::UNAUTHORIZED, "login", "").into_response()
     } else {
         next.run(request).await
@@ -197,7 +206,7 @@ async fn guard(State((app, remote)): State<(Arc<App>, Remote)>, mut request: Req
 async fn session(State(app): Shared, Extension(remote): Extension<Remote>, headers: HeaderMap) -> Json<Value> {
     Json(json!({
         "setup": app.setup_code().is_some(),
-        "open": token(&headers).is_some_and(|t| app.is_open(t)),
+        "open": app.token(&headers).is_some_and(|t| app.is_open(t)),
         "min_password": MIN_PASSWORD,
         "local": !remote.0,
         "version": env!("CARGO_PKG_VERSION"),
@@ -238,7 +247,7 @@ async fn login(State(app): Shared, Extension(remote): Extension<Remote>, Json(bo
 }
 
 async fn logout(State(app): Shared, headers: HeaderMap) -> Json<Value> {
-    app.sessions.lock().unwrap().remove(token(&headers).unwrap_or_default());
+    app.sessions.lock().unwrap().remove(app.token(&headers).unwrap_or_default());
     Json(json!({}))
 }
 
@@ -249,7 +258,7 @@ async fn set_network(State(app): Shared, Json(body): Json<Value>) -> Result<Json
 
 /// Nouvelles en continu, jusqu'à la fin de la session.
 async fn news(State(app): Shared, Extension(remote): Extension<Remote>, headers: HeaderMap) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
-    let token = token(&headers).unwrap_or_default().to_string();
+    let token = app.token(&headers).unwrap_or_default().to_string();
     let stream = BroadcastStream::new(app.fleet.news.subscribe())
         .take_while(move |_| app.is_open(&token) && (!remote.0 || app.network.is_open()))
         // Une page trop lente a manqué des messages : elle recharge tout.

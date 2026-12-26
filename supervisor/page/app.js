@@ -1,10 +1,10 @@
 'use strict';
 const TEXT = {
   fr: {
-    settings: 'Réglages', network: 'Accès depuis le réseau local', netOff: 'Coupé : la page ne s\'ouvre que sur ce PC.', netOn: 'Ouvert : la page s\'ouvre aussi depuis les autres appareils de votre réseau, à cette adresse :', netWho: 'La connexion est chiffrée et les adresses d\'Internet sont refusées. Toute personne du réseau qui a votre mot de passe aura les mêmes droits que vous.', netFire: 'Windows peut demander une autorisation : acceptez pour les réseaux privés. Si la page ne s\'ouvre pas depuis un autre appareil, vérifiez dans les paramètres de Windows que votre réseau est classé « privé ».', netWarn: 'La première fois, le navigateur affiche un avertissement : c\'est normal, le certificat est fait par ce programme. Avant de continuer, vérifiez dans le navigateur que son empreinte SHA-256 est celle-ci :', netOpen: 'Ouvrir au réseau local', netClose: 'Couper l\'accès', netHere: 'Se règle seulement sur le PC du superviseur.', netFail: 'Ouverture impossible :',
+    settings: 'Réglages', network: 'Accès depuis le réseau local', netOff: 'Coupé : la page ne s\'ouvre que sur ce PC.', netOn: 'Ouvert : la page s\'ouvre aussi depuis les autres appareils de votre réseau, à cette adresse :', netWho: 'La connexion est chiffrée et les adresses d\'Internet sont refusées. Toute personne du réseau qui a votre mot de passe aura les mêmes droits que vous.', netFire: 'Windows peut demander une autorisation : acceptez pour les réseaux privés. Si la page ne s\'ouvre pas depuis un autre appareil, vérifiez dans les paramètres de Windows que votre réseau est classé « privé ».', netWarn: 'La première fois, le navigateur affiche un avertissement : c\'est normal, le certificat est fait par ce programme. Avant de continuer, vérifiez dans le navigateur que son empreinte SHA-256 est celle-ci :', netOpen: 'Ouvrir au réseau local', netClose: 'Couper l\'accès', netHere: 'Se règle seulement sur la machine du superviseur. Sous Linux : podcontrol-supervisor install', netFail: 'Ouverture impossible :',
     alive: 'En marche', dead: 'Ne répond plus', aliveText: 'Le superviseur fonctionne. Dernier signe de vie :', deadText: 'Aucun signe de vie du superviseur depuis :',
     group: 'Groupe (facultatif)', groupHint: 'production, essais, client…', allGroups: 'Toutes', noGroup: 'Sans groupe', groups: 'Groupes', manyOffline: n => n + ' machines injoignables', manyOnline: n => n + ' machines revenues',
-    open: 'Ouvrir podcontrol', opened: 'podcontrol s\'ouvre dans un terminal', openText: 'Lancez cette commande dans un terminal :', edit: 'Modifier', editTitle: 'Modifier la machine', userKey: 'Votre clé SSH pour ouvrir podcontrol (facultatif)', userKeyText: 'Chemin de la clé sur ce PC, par exemple ~/.ssh/id_ed25519. Vide : votre configuration SSH, ou le mot de passe du compte.', accountText: 'Avec un autre compte, il faudra autoriser le superviseur à nouveau.',
+    open: 'Ouvrir podcontrol', opened: 'podcontrol s\'ouvre dans un terminal', openText: 'Lancez cette commande dans un terminal de votre ordinateur :', openWhy: 'Une page web n\'a pas le droit d\'ouvrir elle-même un terminal sur votre ordinateur. La commande utilise votre accès SSH ; la clé du superviseur, limitée, ne permet pas d\'ouvrir de terminal.', wrongAccount: 'Rien n\'est fait. Lancez cette commande avec le compte ', edit: 'Modifier', editTitle: 'Modifier la machine', userKey: 'Votre clé SSH pour ouvrir podcontrol (facultatif)', userKeyText: 'Chemin de la clé sur ce PC, par exemple ~/.ssh/id_ed25519. Vide : votre configuration SSH, ou le mot de passe du compte.', accountText: 'Avec un autre compte, il faudra autoriser le superviseur à nouveau.',
     renew: 'Vérifier la nouvelle identité', renewTitle: 'La machine a changé d\'identité', renewText: 'C\'est normal si vous l\'avez réinstallée. Sinon, arrêtez-vous là : une autre machine répond peut-être à sa place.', renewText2: 'Si vous continuez, vous devrez vérifier sa nouvelle empreinte et autoriser le superviseur, comme pour une nouvelle machine. Les courbes sont gardées.', renewGo: 'Je l\'ai réinstallée, continuer',
     changePassword: 'Changer le mot de passe', oldPassword: 'Mot de passe actuel', newPassword: 'Nouveau mot de passe', passwordDone: 'Mot de passe changé, les autres sessions sont fermées',
     ranges: { 7200: '2 heures', 86400: '24 heures', 604800: '7 jours' }, average: p => 'moyenne ' + p, period: 'Période des courbes',
@@ -43,10 +43,10 @@ const TEXT = {
     units: ['s', 'min', 'h', 'j'],
   },
   en: {
-    settings: 'Settings', network: 'Access from the local network', netOff: 'Off: the page only opens on this PC.', netOn: 'On: the page also opens from the other devices of your network, at this address:', netWho: 'The connection is encrypted and Internet addresses are refused. Anyone on the network who has your password will have the same rights as you.', netFire: 'Windows may ask for a permission: accept for private networks. If the page does not open from another device, check in the Windows settings that your network is set to "private".', netWarn: 'The first time, the browser shows a warning: this is normal, the certificate is made by this program. Before you continue, check in the browser that its SHA-256 fingerprint is this one:', netOpen: 'Open to the local network', netClose: 'Turn off access', netHere: 'Can only be changed on the supervisor\'s PC.', netFail: 'Could not open:',
+    settings: 'Settings', network: 'Access from the local network', netOff: 'Off: the page only opens on this PC.', netOn: 'On: the page also opens from the other devices of your network, at this address:', netWho: 'The connection is encrypted and Internet addresses are refused. Anyone on the network who has your password will have the same rights as you.', netFire: 'Windows may ask for a permission: accept for private networks. If the page does not open from another device, check in the Windows settings that your network is set to "private".', netWarn: 'The first time, the browser shows a warning: this is normal, the certificate is made by this program. Before you continue, check in the browser that its SHA-256 fingerprint is this one:', netOpen: 'Open to the local network', netClose: 'Turn off access', netHere: 'Can only be changed on the supervisor\'s machine. On Linux: podcontrol-supervisor install', netFail: 'Could not open:',
     alive: 'Running', dead: 'Not responding', aliveText: 'The supervisor is running. Last sign of life:', deadText: 'No sign of life from the supervisor since:',
     group: 'Group (optional)', groupHint: 'production, tests, client…', allGroups: 'All', noGroup: 'No group', groups: 'Groups', manyOffline: n => n + ' machines unreachable', manyOnline: n => n + ' machines back',
-    open: 'Open podcontrol', opened: 'podcontrol is opening in a terminal', openText: 'Run this command in a terminal:', edit: 'Edit', editTitle: 'Edit the machine', userKey: 'Your SSH key to open podcontrol (optional)', userKeyText: 'Path of the key on this PC, for example ~/.ssh/id_ed25519. Empty: your SSH configuration, or the password of the account.', accountText: 'With another account, the supervisor must be authorized again.',
+    open: 'Open podcontrol', opened: 'podcontrol is opening in a terminal', openText: 'Run this command in a terminal on your computer:', openWhy: 'A web page is not allowed to open a terminal on your computer by itself. The command uses your own SSH access; the key of the supervisor is restricted and cannot open a terminal.', wrongAccount: 'Nothing done. Run this command with the account ', edit: 'Edit', editTitle: 'Edit the machine', userKey: 'Your SSH key to open podcontrol (optional)', userKeyText: 'Path of the key on this PC, for example ~/.ssh/id_ed25519. Empty: your SSH configuration, or the password of the account.', accountText: 'With another account, the supervisor must be authorized again.',
     renew: 'Check the new identity', renewTitle: 'The machine\'s identity has changed', renewText: 'This is normal if you reinstalled it. If not, stop here: another machine may be answering instead.', renewText2: 'If you continue, you will have to check its new fingerprint and authorize the supervisor, as for a new machine. The curves are kept.', renewGo: 'I reinstalled it, continue',
     changePassword: 'Change the password', oldPassword: 'Current password', newPassword: 'New password', passwordDone: 'Password changed, other sessions are closed',
     ranges: { 7200: '2 hours', 86400: '24 hours', 604800: '7 days' }, average: p => 'average ' + p, period: 'Period of the curves',
@@ -541,6 +541,10 @@ function command(text) {
   const b = h('button', { type: 'button', onclick: async () => { await navigator.clipboard.writeText(text); b.textContent = T.copied; setTimeout(() => b.textContent = T.copy, 1500); } }, T.copy);
   return [h('pre', {}, text), b];
 }
+/* La clé ajoutée au mauvais compte ne servirait à rien : la commande le vérifie. Les numéros, car un compte peut avoir plusieurs noms. */
+function commandFor(account, text) {
+  return command('if [ "$(id -u)" = "$(id -u ' + account + ')" ]; then ' + text + '; else echo "' + T.wrongAccount + account + '"; fi');
+}
 function addDialog() {
   const error = h('p', { class: 'error', role: 'alert' }), go = h('button', { class: 'main' }, T.next);
   const form = h('form', { onsubmit: async e => {
@@ -562,7 +566,7 @@ function trustDialog(m) {
   dialog(c.name,
     h('h3', {}, T.step1), h('p', {}, T.step1Text), command('ssh-keygen -lf /etc/ssh/ssh_host_' + c.key_type + '_key.pub'), h('p', {}, T.step1Same), h('pre', { class: 'finger' }, c.fingerprint),
     h('h3', {}, T.step2), h('p', {}, T.step2Text + ' ', h('b', {}, c.account), T.step2Text2),
-    command("mkdir -p ~/.ssh && chmod 700 ~/.ssh && printf '\\n%s\\n' '" + line + "' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"), error,
+    commandFor(c.account, "mkdir -p ~/.ssh && chmod 700 ~/.ssh && printf '\\n%s\\n' '" + line + "' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"), error,
     h('div', { class: 'actions' }, h('button', { onclick: closeOf }, T.close), h('button', { class: 'main', onclick: async e => {
       const go = e.target; go.disabled = true; go.textContent = T.testing; error.textContent = '';
       try { await api('POST', 'machines/' + c.id + '/trust', { fingerprint: c.fingerprint }); closeOf(e); } catch (x) { error.textContent = explain(x); }
@@ -573,7 +577,7 @@ async function openTerminal(m) {
   try {
     const answer = await api('POST', 'machines/' + m.config.id + '/terminal');
     if (!answer.command) return toast(T.opened);
-    dialog(T.open, h('p', {}, T.openText), command(answer.command), h('div', { class: 'actions' }, h('button', { onclick: closeOf }, T.close)));
+    dialog(T.open, h('p', {}, T.openText), command(answer.command), h('p', { class: 'soft' }, T.openWhy), h('div', { class: 'actions' }, h('button', { onclick: closeOf }, T.close)));
   } catch (x) { toast(explain(x), true); }
 }
 /* Fenêtre avec un formulaire : l'erreur reste affichée, la fenêtre se ferme si tout va bien. */
@@ -657,7 +661,7 @@ function rightsDialog(m) {
   if (m.info.actions_allowed === undefined) return dialog(T.rights, h('p', {}, T.old), h('div', { class: 'actions' }, h('button', { onclick: closeOf }, T.close)));
   const box = (label, on) => { const input = h('input', { type: 'checkbox', checked: on === true, onchange: () => show() }); return [input, h('label', { class: 'check' }, input, label)]; };
   const [logs, logsLine] = box(T.rightLogs, m.info.logs_allowed), [actions, actionsLine] = box(T.rightActions, m.info.actions_allowed), place = h('div');
-  const show = () => place.replaceChildren(...command("sed -i '/podcontrol-supervisor-" + c.id + '$/s|podcontrol remote[^"]*"|podcontrol remote' + (logs.checked ? ' --logs' : '') + (actions.checked ? ' --actions' : '') + "\"|' ~/.ssh/authorized_keys"));
+  const show = () => place.replaceChildren(...commandFor(c.account, "sed -i '/podcontrol-supervisor-" + c.id + '$/s|podcontrol remote[^"]*"|podcontrol remote' + (logs.checked ? ' --logs' : '') + (actions.checked ? ' --actions' : '') + "\"|' ~/.ssh/authorized_keys"));
   show();
   dialog(T.rights + ' · ' + c.name, logsLine, h('p', { class: 'soft' }, T.logsWarn), actionsLine, h('p', {}, T.rightsText + ' ', h('b', {}, c.account), lang === 'fr' ? ' :' : ':'), place, error,
     h('div', { class: 'actions' }, h('button', { onclick: closeOf }, T.cancel), h('button', { class: 'main', onclick: async e => {

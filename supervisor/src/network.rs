@@ -37,7 +37,7 @@ impl Network {
     }
 
     /// Présent quand l'accès est ouvert : il l'est encore après un redémarrage.
-    fn choice(&self) -> PathBuf {
+    pub fn choice(&self) -> PathBuf {
         self.data.join("network")
     }
 

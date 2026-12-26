@@ -5,6 +5,8 @@
 
 mod fleet;
 mod network;
+#[cfg(target_os = "linux")]
+mod service;
 mod ssh;
 #[cfg(windows)]
 mod tray;
@@ -16,7 +18,11 @@ use std::time::Duration;
 use std::{env, fs, io};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-const USAGE: &str = "podcontrol-supervisor [--port N] [--data DIR] [--no-browser]";
+const USAGE: &str = if cfg!(target_os = "linux") {
+    "podcontrol-supervisor [--port N] [--data DIR] [--no-browser]\npodcontrol-supervisor install [--port N]\npodcontrol-supervisor uninstall"
+} else {
+    "podcontrol-supervisor [--port N] [--data DIR] [--no-browser]"
+};
 
 pub fn random_hex(bytes: usize) -> String {
     let mut buffer = vec![0; bytes];
@@ -65,7 +71,9 @@ async fn main() {
     #[cfg(windows)]
     tray::attach_console();
     let (mut port, mut data, mut browser) = (8095u16, data_dir(), true);
-    let mut args = env::args().skip(1);
+    let mut args = env::args().skip(1).peekable();
+    #[cfg(target_os = "linux")]
+    let command = args.next_if(|a| a == "install" || a == "uninstall");
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--port" => port = args.next().and_then(|n| n.parse().ok()).unwrap_or_else(|| usage()),
@@ -76,6 +84,20 @@ async fn main() {
     }
     let url = format!("http://127.0.0.1:{port}/");
     let Some(data) = data else { usage() };
+    #[cfg(target_os = "linux")]
+    if let Some(command) = command {
+        // Le service utilise toujours le dossier habituel.
+        if Some(&data) != data_dir().as_ref() {
+            usage();
+        }
+        let done = match (command.as_str(), create_private(&data)) {
+            (_, Err(e)) => Err(format!("{}: {e}", data.display())),
+            ("install", _) => service::install(&data, port).await,
+            _ => service::uninstall(&data),
+        };
+        done.unwrap_or_else(|e| fail(&e));
+        return;
+    }
 
     let listener = match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
         Ok(listener) => listener,

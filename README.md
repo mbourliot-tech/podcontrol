@@ -47,7 +47,8 @@ Interface terminal pour gérer des conteneurs Podman **rootless** avec des fichi
 ## Téléchargement
 
 Les programmes prêts à l'emploi sont dans les [versions publiées](https://github.com/mbourliot-tech/podcontrol/releases) :
-`podcontrol` pour le serveur Linux x86_64, et `podcontrol-supervisor.exe` pour Windows.
+`podcontrol` pour le serveur Linux x86_64, et le superviseur pour Windows (`podcontrol-supervisor.exe`)
+ou Linux (`podcontrol-supervisor`).
 
 ## Compilation
 
@@ -115,7 +116,8 @@ sur un conteneur. C'est ce qu'utilise le superviseur, avec une clé SSH limitée
 ![Superviseur, avec des données fictives](docs/supervisor.png)
 
 `podcontrol-supervisor` montre plusieurs machines dans une page web, à travers SSH, avec 7 jours de courbes. Il tourne
-sous Windows, dans une icône près de l'horloge, et prévient par une notification ; la version Linux reste à essayer.
+sous Windows, dans une icône près de l'horloge, et prévient par une notification, ou sous Linux, comme un
+service sans root.
 Il peut lire les logs, lancer, arrêter et relancer, seulement si la machine l'autorise. Détails, en anglais : [docs/supervisor.md](docs/supervisor.md).
 
 ## Où sont les fichiers

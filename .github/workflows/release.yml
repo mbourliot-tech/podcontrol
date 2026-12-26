@@ -14,6 +14,10 @@ jobs:
             package: podcontrol
             target: x86_64-unknown-linux-musl
             file: podcontrol
+          - os: ubuntu-latest
+            package: podcontrol-supervisor
+            target: x86_64-unknown-linux-musl
+            file: podcontrol-supervisor
           - os: windows-latest
             package: podcontrol-supervisor
             target: x86_64-pc-windows-msvc
@@ -22,11 +26,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustup target add ${{ matrix.target }}
+      # Le chiffrement du superviseur contient du C.
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
       - run: cargo test --release --locked -p ${{ matrix.package }} --target ${{ matrix.target }}
       - run: cargo build --release --locked -p ${{ matrix.package }} --target ${{ matrix.target }}
       - uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.package }}
+          name: ${{ matrix.package }}-${{ matrix.target }}
           path: target/${{ matrix.target }}/release/${{ matrix.file }}
           if-no-files-found: error
   release:
@@ -38,8 +45,8 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           merge-multiple: true
-      - run: sha256sum podcontrol podcontrol-supervisor.exe > SHA256SUMS
-      - run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "$GITHUB_REF_NAME" --generate-notes podcontrol podcontrol-supervisor.exe SHA256SUMS
+      - run: sha256sum podcontrol podcontrol-supervisor podcontrol-supervisor.exe > SHA256SUMS
+      - run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "$GITHUB_REF_NAME" --generate-notes podcontrol podcontrol-supervisor podcontrol-supervisor.exe SHA256SUMS
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

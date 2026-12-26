@@ -2,10 +2,10 @@
 
 ![Supervisor, with example data](supervisor.en.png)
 
-`podcontrol-supervisor` shows several podcontrol machines in one web page. It runs on Windows and is meant
-to run on Linux too (it compiles there, but has not been tried yet).
+`podcontrol-supervisor` shows several podcontrol machines in one web page. It runs on Windows or on
+Linux x86_64 (tried on Debian 13).
 
-Download `podcontrol-supervisor.exe` from the [releases](https://github.com/mbourliot-tech/podcontrol/releases), or build it:
+Download `podcontrol-supervisor.exe` (Windows) or `podcontrol-supervisor` (Linux) from the [releases](https://github.com/mbourliot-tech/podcontrol/releases), or build it:
 
 ```
 cargo build --release -p podcontrol-supervisor
@@ -26,6 +26,28 @@ Click it to open the page; right-click for the menu: open, notifications, start 
 Windows notifications tell you, even with the page closed, when a container fails, stops by itself or recovers, when a
 machine is unreachable or back, and when a disk is almost full. Events that come together make a single notification.
 
+## On Linux
+
+The supervisor runs as a service of an ordinary account, without root, even when nobody is logged in. It needs systemd and
+the `openssh-client` package. Log in with that account (not through `sudo`), then:
+
+```
+chmod +x podcontrol-supervisor
+./podcontrol-supervisor install
+```
+
+It asks for the password of the page and whether to open it to the [local network](#access-from-the-local-network), copies
+itself to `~/.local/bin`, starts the service and prints the address to open. Without network access, it prints the SSH
+tunnel to use instead.
+
+- **Update**, or change the network access: run `install` again, from the new program for an update. Machines and password
+  are kept.
+- **Logs**: `journalctl --user -u podcontrol-supervisor`
+- **Remove**: `~/.local/bin/podcontrol-supervisor uninstall`. Settings and keys stay in `~/.local/state/podcontrol-supervisor`.
+- **Forgotten password**: delete the `password` file in that folder, then run `install` again.
+
+There are no desktop notifications on Linux.
+
 ## Adding a machine
 
 The machine needs [podcontrol](../README.en.md) in `~/.local/bin` and an SSH server. Nothing else is installed and no
@@ -33,7 +55,7 @@ port is opened. The page gives the two commands to run on the machine:
 
 1. one to check the machine's SSH fingerprint;
 2. one to authorize the supervisor's key. There is one key per machine, restricted to
-   [read-only commands](remote.md): no terminal, no logs, no action.
+   [read-only commands](remote.md): no terminal, no logs, no action. Run with another account, the command changes nothing.
 
 ## Open podcontrol
 
@@ -41,6 +63,9 @@ port is opened. The page gives the two commands to run on the machine:
 everything the page does not do: create, edit, files, volumes, timers. It uses your own SSH access, never the key of the
 supervisor, which stays restricted. Under "Edit", you can choose the SSH key to use; without one, your SSH configuration
 or the password of the account is used. podcontrol must be in `~/.local/bin`.
+
+From another device, or when the supervisor runs on Linux, the page gives the command to run instead: a web page cannot open a
+terminal on your computer.
 
 At the top of the page, a green dot beats at each sign of life from the supervisor, at least every 5 seconds, with the
 time of the last one. It turns red when the supervisor stops answering.
@@ -55,14 +80,13 @@ line in the events.
 
 ## Access from the local network
 
-Off by default. "Settings" on the supervisor's PC opens the page to the other devices of the local network, on the next port
+Off by default. "Settings" on the supervisor's PC (or `install` on Linux) opens the page to the other devices of the local network, on the next port
 (8096), and gives the address to use. This choice is kept after a restart, and can only be changed on that PC.
 
 - The connection is encrypted (HTTPS) with a certificate made by the supervisor. Browsers show a warning the first time:
   compare the SHA-256 fingerprint of the certificate with the one in "Settings" before you continue.
 - Only private IPv4 addresses are accepted. Do not publish this port on the Internet: from outside, use a VPN.
 - Anyone who has the password has the same rights as you, including actions on the machines that allow them.
-- "Open podcontrol" gives a command to run instead of opening a terminal.
 - Windows Firewall may ask for a permission. It must cover the type of your network, private or public, in the Windows settings.
 
 ## Changes
