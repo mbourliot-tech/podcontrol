@@ -1,0 +1,218 @@
+//! Page web et connexion par mot de passe.
+
+use crate::fleet::{Fleet, now};
+use crate::{hex, random_hex, replace_file};
+use argon2::Argon2;
+use axum::extract::{Path, Request, State};
+use axum::http::{HeaderMap, Method, StatusCode, header};
+use axum::middleware::{self, Next};
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, post};
+use axum::{Json, Router};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::convert::Infallible;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio_stream::wrappers::BroadcastStream;
+use tokio_stream::{Stream, StreamExt};
+
+const COOKIE: &str = "podcontrol_supervisor";
+const SESSION: u64 = 12 * 3600;
+const MIN_PASSWORD: usize = 10;
+
+pub struct App {
+    fleet: Arc<Fleet>,
+    data: PathBuf,
+    port: u16,
+    /// « sel:empreinte » du mot de passe, vide avant le premier réglage.
+    password: Mutex<String>,
+    setup: String,
+    /// Sessions ouvertes et leur heure de fin.
+    sessions: Mutex<HashMap<String, u64>>,
+    /// Un seul essai de mot de passe à la fois.
+    trying: tokio::sync::Mutex<()>,
+}
+
+type Shared = State<Arc<App>>;
+type Failure = (StatusCode, Json<Value>);
+
+fn failure(status: StatusCode, code: &str, detail: &str) -> Failure {
+    (status, Json(json!({"error": code, "detail": detail})))
+}
+
+impl App {
+    pub fn new(fleet: Arc<Fleet>, data: PathBuf, port: u16) -> Arc<Self> {
+        let password = std::fs::read_to_string(data.join("password")).unwrap_or_default().trim().to_string();
+        Arc::new(App {
+            fleet,
+            data,
+            port,
+            password: Mutex::new(password),
+            setup: random_hex(8),
+            sessions: Mutex::default(),
+            trying: tokio::sync::Mutex::default(),
+        })
+    }
+
+    /// Code demandé pour choisir le mot de passe, tant qu'il n'y en a pas : il prouve que la personne
+    /// voit la fenêtre du programme.
+    pub fn setup_code(&self) -> Option<&str> {
+        self.password.lock().unwrap().is_empty().then_some(&self.setup)
+    }
+
+    fn is_open(&self, token: &str) -> bool {
+        self.sessions.lock().unwrap().get(token).is_some_and(|end| *end > now())
+    }
+
+    fn open_session(&self) -> Response {
+        let token = random_hex(32);
+        let mut sessions = self.sessions.lock().unwrap();
+        sessions.retain(|_, end| *end > now());
+        sessions.insert(token.clone(), now() + SESSION);
+        let cookie = format!("{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={SESSION}");
+        ([(header::SET_COOKIE, cookie)], Json(json!({}))).into_response()
+    }
+}
+
+fn token(headers: &HeaderMap) -> Option<&str> {
+    let cookies = headers.get(header::COOKIE)?.to_str().ok()?;
+    cookies.split(';').find_map(|c| c.trim().strip_prefix(COOKIE)?.strip_prefix('='))
+}
+
+async fn digest(password: String, salt: String) -> String {
+    let work = move || {
+        let mut out = [0u8; 32];
+        Argon2::default().hash_password_into(password.as_bytes(), salt.as_bytes(), &mut out).map(|_| hex(&out))
+    };
+    // Une erreur donne une empreinte vide, jamais égale à une vraie.
+    tokio::task::spawn_blocking(work).await.ok().and_then(Result::ok).unwrap_or_default()
+}
+
+pub fn router(app: Arc<App>) -> Router {
+    Router::new()
+        .route("/", get(|| async { ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], include_str!("../page/index.html")) }))
+        .route("/style.css", get(|| async { ([(header::CONTENT_TYPE, "text/css; charset=utf-8")], include_str!("../page/style.css")) }))
+        .route("/app.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], include_str!("../page/app.js")) }))
+        .route("/api/session", get(session))
+        .route("/api/setup", post(setup))
+        .route("/api/login", post(login))
+        .route("/api/logout", post(logout))
+        .route("/api/state", get(|State(app): Shared| async move { Json(app.fleet.state()) }))
+        .route("/api/news", get(news))
+        .route("/api/machines", post(add))
+        .route("/api/machines/{id}", delete(remove))
+        .route("/api/machines/{id}/trust", post(trust))
+        .layer(middleware::from_fn_with_state(app.clone(), guard))
+        .with_state(app)
+}
+
+/// Vérifie chaque demande : adresse locale, même origine, session ouverte.
+async fn guard(State(app): Shared, request: Request, next: Next) -> Response {
+    let headers = request.headers();
+    let text = |name| headers.get(name).and_then(|v| v.to_str().ok());
+    // Un site extérieur peut faire pointer son nom vers 127.0.0.1 : seul le nom demandé le trahit.
+    let host = text(header::HOST).unwrap_or_default();
+    let local = [format!("127.0.0.1:{}", app.port), format!("localhost:{}", app.port)];
+    let same_origin = text(header::ORIGIN).is_none_or(|o| o.strip_prefix("http://") == Some(host));
+    let path = request.uri().path();
+    let public = !path.starts_with("/api/") || ["/api/session", "/api/setup", "/api/login"].contains(&path);
+
+    let mut response = if !local.iter().any(|l| l == host) || (request.method() != Method::GET && !same_origin) {
+        StatusCode::FORBIDDEN.into_response()
+    } else if !public && !token(headers).is_some_and(|t| app.is_open(t)) {
+        failure(StatusCode::UNAUTHORIZED, "login", "").into_response()
+    } else {
+        next.run(request).await
+    };
+    let headers = response.headers_mut();
+    for (name, value) in [
+        ("content-security-policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src data:; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"),
+        ("x-content-type-options", "nosniff"),
+        ("referrer-policy", "no-referrer"),
+        ("cache-control", "no-store"),
+    ] {
+        headers.insert(name, value.parse().unwrap());
+    }
+    response
+}
+
+async fn session(State(app): Shared, headers: HeaderMap) -> Json<Value> {
+    Json(json!({
+        "setup": app.setup_code().is_some(),
+        "open": token(&headers).is_some_and(|t| app.is_open(t)),
+        "min_password": MIN_PASSWORD,
+    }))
+}
+
+async fn setup(State(app): Shared, Json(body): Json<Value>) -> Result<Response, Failure> {
+    let _one = app.trying.lock().await;
+    let password = body["password"].as_str().unwrap_or_default();
+    if app.setup_code().is_none() || body["code"].as_str().map(str::trim) != app.setup_code() {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        return Err(failure(StatusCode::FORBIDDEN, "code", ""));
+    }
+    if password.chars().count() < MIN_PASSWORD {
+        return Err(failure(StatusCode::BAD_REQUEST, "short", ""));
+    }
+    let salt = random_hex(16);
+    let digest = digest(password.into(), salt.clone()).await;
+    if digest.is_empty() {
+        return Err(failure(StatusCode::INTERNAL_SERVER_ERROR, "failed", ""));
+    }
+    let stored = format!("{salt}:{digest}");
+    replace_file(app.data.join("password"), &stored)
+        .map_err(|e| failure(StatusCode::INTERNAL_SERVER_ERROR, "failed", &e.to_string()))?;
+    *app.password.lock().unwrap() = stored;
+    Ok(app.open_session())
+}
+
+async fn login(State(app): Shared, Json(body): Json<Value>) -> Result<Response, Failure> {
+    let _one = app.trying.lock().await;
+    let stored = app.password.lock().unwrap().clone();
+    let (salt, expected) = stored.split_once(':').unwrap_or_default();
+    let given = body["password"].as_str().unwrap_or_default();
+    if expected.is_empty() || digest(given.into(), salt.into()).await != expected {
+        // Au plus un essai raté par seconde, tous essais confondus.
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        return Err(failure(StatusCode::FORBIDDEN, "password", ""));
+    }
+    Ok(app.open_session())
+}
+
+async fn logout(State(app): Shared, headers: HeaderMap) -> Json<Value> {
+    app.sessions.lock().unwrap().remove(token(&headers).unwrap_or_default());
+    Json(json!({}))
+}
+
+/// Nouvelles en continu, jusqu'à la fin de la session.
+async fn news(State(app): Shared, headers: HeaderMap) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    let token = token(&headers).unwrap_or_default().to_string();
+    let stream = BroadcastStream::new(app.fleet.news.subscribe())
+        .take_while(move |_| app.is_open(&token))
+        // Une page trop lente a manqué des messages : elle recharge tout.
+        .map(|m| Ok(Event::default().data(m.as_deref().unwrap_or(r#"{"type":"reload"}"#))));
+    Sse::new(stream).keep_alive(KeepAlive::default())
+}
+
+async fn add(State(app): Shared, Json(body): Json<Value>) -> Result<Json<Value>, Failure> {
+    let text = |key: &str| body[key].as_str().unwrap_or_default();
+    let port = body["port"].as_u64().and_then(|p| p.try_into().ok()).unwrap_or(0);
+    let added = app.fleet.add(text("name"), text("address"), port, text("account")).await;
+    added.map(Json).map_err(|(code, detail)| failure(StatusCode::BAD_REQUEST, code, &detail))
+}
+
+async fn trust(State(app): Shared, Path(id): Path<String>, Json(body): Json<Value>) -> Result<Json<Value>, Failure> {
+    let done = app.fleet.trust(&id, body["fingerprint"].as_str().unwrap_or_default()).await;
+    done.map(|_| Json(json!({}))).map_err(|(code, detail)| failure(StatusCode::BAD_REQUEST, code, &detail))
+}
+
+async fn remove(State(app): Shared, Path(id): Path<String>) -> Result<Json<Value>, Failure> {
+    match app.fleet.remove(&id) {
+        Ok(true) => Ok(Json(json!({}))),
+        Ok(false) => Err(failure(StatusCode::NOT_FOUND, "failed", "")),
+        Err(e) => Err(failure(StatusCode::INTERNAL_SERVER_ERROR, "failed", &e)),
+    }
+}

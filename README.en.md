@@ -107,6 +107,11 @@ Log in directly with this account: through `su`, the systemd user session is mis
 `podcontrol status`, `follow` and `logs NAME` print the state of the account as JSON, read-only, for example for a
 supervisor connected over SSH. An SSH key can be restricted to these commands. See [docs/remote.md](docs/remote.md).
 
+## Supervisor
+
+`podcontrol-supervisor` shows several machines in one web page, read-only, over SSH. It runs on Windows; the Linux
+version has not been tried yet. See [docs/supervisor.md](docs/supervisor.md).
+
 ## Where the files are
 
 | Folder | Content |

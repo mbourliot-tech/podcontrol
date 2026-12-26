@@ -105,6 +105,11 @@ Connectez-vous directement avec ce compte : via `su`, la session systemd utilisa
 un superviseur connecté en SSH. Une clé SSH peut être limitée à ces commandes. Détails, en anglais :
 [docs/remote.md](docs/remote.md).
 
+## Superviseur
+
+`podcontrol-supervisor` montre plusieurs machines dans une page web, en lecture seule, à travers SSH. Il tourne sous
+Windows ; la version Linux reste à essayer. Détails, en anglais : [docs/supervisor.md](docs/supervisor.md).
+
 ## Où sont les fichiers
 
 | Dossier | Contenu |
