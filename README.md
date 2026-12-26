@@ -12,7 +12,7 @@ Interface terminal pour gérer des conteneurs Podman **rootless** avec des fichi
 - **Sans root** : l'outil n'utilise jamais `sudo` et refuse de se lancer en root.
 - **Aucun port ouvert** : il s'utilise dans une session SSH, avec les droits du compte connecté.
 - **Les fichiers Quadlet restent la référence** : ils sont dans `~/.config/containers/systemd/`. Sans
-  podcontrol, tout continue de fonctionner.
+  podcontrol, tout continue de fonctionner. Les timers, eux, sont dans `~/.config/systemd/user/`.
 - **Rien n'est enregistré sans validation** : Quadlet vérifie chaque fichier avant l'écriture. Les
   commentaires et les clés absentes des formulaires sont conservés.
 
@@ -23,6 +23,7 @@ Interface terminal pour gérer des conteneurs Podman **rootless** avec des fichi
 - Volumes et réseaux, avec suppression refusée tant qu'un conteneur les utilise
 - Secrets Podman, avec saisie masquée
 - Connexion aux registres d'images privés, conservée au redémarrage
+- Timers : lancer un conteneur à heure fixe, avec la prochaine exécution et le dernier résultat
 
 ## Prérequis
 
@@ -64,14 +65,14 @@ Connectez-vous directement avec ce compte : via `su`, la session systemd utilisa
 
 | Touche | Action |
 |---|---|
-| `Tab` | conteneurs, volumes, réseaux, secrets, registres |
+| `Tab` | conteneurs, volumes, réseaux, secrets, registres, timers |
 | `F1` ou `h` | aide |
 | `F2` ou `n` | créer |
 | `F3` ou `e` | éditer avec le formulaire ; dans un formulaire, choisir dans une liste |
 | `F4` ou `t` | éditer le fichier en texte (`$VISUAL`, `$EDITOR` ou `nano`) |
-| `F5` ou `s` | lancer |
-| `F6` ou `x` | arrêter |
-| `F7` ou `r` | relancer, pour appliquer une modification |
+| `F5` ou `s` | lancer ; activer un timer |
+| `F6` ou `x` | arrêter ; suspendre un timer |
+| `F7` ou `r` | relancer, pour appliquer une modification ; exécuter un timer tout de suite |
 | `F8` ou `l` | logs |
 | `F9` ou `d` | supprimer |
 | `c` | console dans le conteneur |
@@ -80,7 +81,7 @@ Connectez-vous directement avec ce compte : via `su`, la session systemd utilisa
 
 ## Limites
 
-- Pas encore de gestion des pods ni des timers
+- Pas encore de gestion des pods
 - Les sous-dossiers de `~/.config/containers/systemd/` sont ignorés
 - Modifier un volume ou un réseau déjà créé ne le change pas chez Podman : il faut le recréer
 - Podman ne chiffre ni les secrets ni les identifiants de registre : ils sont seulement protégés par les

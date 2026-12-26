@@ -52,6 +52,7 @@ pub fn list() -> Vec<Resource> {
                 driver: kind.into(),
                 info: user.trim().into(),
                 used_by,
+                note: String::new(),
             });
         }
     }

@@ -5,6 +5,7 @@ mod quadlet;
 mod registries;
 mod resources;
 mod theme;
+mod timers;
 
 use backend::{Item, Kind, Type};
 use form::Form;
@@ -23,12 +24,13 @@ use theme::*;
 
 const REFRESH: Duration = Duration::from_secs(2);
 
-const TABS: [(Type, &str); 5] = [
+const TABS: [(Type, &str); 6] = [
     (Type::Container, "conteneurs"),
     (Type::Volume, "volumes"),
     (Type::Network, "réseaux"),
     (Type::Secret, "secrets"),
     (Type::Registry, "registres"),
+    (Type::Timer, "timers"),
 ];
 
 const HELP: &str = "\
@@ -87,7 +89,7 @@ struct App {
     items: Vec<Item>,
     table: TableState,
     tab: Type,
-    /// Volumes, réseaux, secrets ou registres, selon l'onglet.
+    /// Volumes, réseaux, secrets, registres ou timers, selon l'onglet.
     resources: Vec<Resource>,
     resource_table: TableState,
     sort: Sort,
@@ -316,8 +318,8 @@ impl App {
                 }
                 KeyCode::F(2) | KeyCode::Char('s') if ctrl || key.code == KeyCode::F(2) => match form.save() {
                     Ok(file) => {
-                        let hint = saved_hint(form.ty, form.file.is_none());
-                        self.saved(&file, hint);
+                        let hint = saved_hint(&file, form.ty, form.file.is_none());
+                        self.saved(&file, &hint);
                     }
                     Err(e) => form.error = Some(e),
                 },
@@ -433,7 +435,14 @@ impl App {
             KeyCode::Char('e' | 't' | 'd') if item.kind == Kind::Podman => {
                 self.status = Err(format!("{} n'a pas de fichier Quadlet : ni édition ni suppression ici", item.name));
             }
-            KeyCode::Char('d') => self.mode = Mode::ConfirmDelete(item),
+            KeyCode::Char('d') => {
+                let timers = timers::using(&item.service);
+                if timers.is_empty() {
+                    self.mode = Mode::ConfirmDelete(item);
+                } else {
+                    self.status = Err(format!("{} est lancé par le timer {} : supprimez-le d'abord", item.name, timers.join(", ")));
+                }
+            }
             KeyCode::Char('e' | 't') => self.open(format!("{}.container", item.name), code, terminal),
             _ => {}
         }
@@ -464,6 +473,24 @@ impl App {
 
     fn key_resource(&mut self, code: KeyCode, resource: Resource, terminal: &mut DefaultTerminal) {
         let name = &resource.name;
+        if resource.ty == Type::Timer {
+            let verb = match code {
+                KeyCode::Char('s') => "enable",
+                KeyCode::Char('x') => "disable",
+                KeyCode::Char('r') => "run",
+                KeyCode::Char('l') | KeyCode::Enter => {
+                    let mut item = Item::new(resource.used_by.join(""), Kind::Quadlet);
+                    item.service = resource.real;
+                    self.mode = Mode::Logs { item, text: "Chargement…".into(), up: 0, left: 0 };
+                    return self.refresh();
+                }
+                _ => "",
+            };
+            if !verb.is_empty() {
+                let _ = self.jobs.send(Box::new(move || Msg::Done(timers::action(&resource, verb))));
+                return;
+            }
+        }
         match (code, &resource.file) {
             (KeyCode::Char('e' | 't'), Some(file)) => self.open(file.clone(), code, terminal),
             (KeyCode::Char('e'), _) if resource.ty == Type::Registry => {
@@ -478,7 +505,7 @@ impl App {
             (KeyCode::Char('d'), _) if resource.is_builtin() => {
                 self.status = Err("Réseau par défaut de Podman, impossible à supprimer".into());
             }
-            (KeyCode::Char('d'), _) if !resource.used_by.is_empty() && resource.ty != Type::Registry => {
+            (KeyCode::Char('d'), _) if !resource.used_by.is_empty() && !matches!(resource.ty, Type::Registry | Type::Timer) => {
                 self.status = Err(format!("{name} est utilisé par {} : retirez-le d'abord", resource.used_by.join(", ")));
             }
             // Sans fichier Quadlet, il ne reste que les données à supprimer.
@@ -537,7 +564,7 @@ impl App {
                     self.status = Ok("Aucune modification".into());
                 } else {
                     match backend::save(&file, &new) {
-                        Ok(()) => self.saved(&file, saved_hint(Type::of(&file), false)),
+                        Ok(()) => self.saved(&file, &saved_hint(&file, Type::of(&file), false)),
                         Err(error) => self.mode = Mode::Invalid { file, text: new, error },
                     }
                 }
@@ -551,6 +578,18 @@ impl App {
         frame.buffer_mut().set_style(area, Style::new().fg(FG).bg(BG));
         let [body, keys] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(area);
         let labels: &[(&str, &str)] = match &self.mode {
+            Mode::List if self.tab == Type::Timer => &[
+                ("F1", "Aide"),
+                ("F2", "Créer"),
+                ("F3", "Éditer"),
+                ("F4", "Texte"),
+                ("F5", "Activer"),
+                ("F6", "Suspendre"),
+                ("F7", "Exécuter"),
+                ("F8", "Logs"),
+                ("F9", "Suppr."),
+                ("F10", "Quitter"),
+            ],
             Mode::List if self.tab == Type::Registry => &[
                 ("F1", "Aide"),
                 ("F2", "Connecter"),
@@ -636,6 +675,7 @@ impl App {
                         "Supprimer {file} ?\n\no : le fichier seulement, les données restent dans {}.\nD : le fichier et les données.",
                         r.real
                     ),
+                    Type::Timer => format!("Supprimer le timer {} ?\n\nLe conteneur {} est conservé.", r.name, r.used_by.join("")),
                     Type::Registry if r.used_by.is_empty() => format!("Se déconnecter de {file} ?"),
                     Type::Registry => format!(
                         "Se déconnecter de {file} ?\n\nSes images privées ne pourront plus être téléchargées pour : {}.",
@@ -670,6 +710,7 @@ impl App {
                     Type::Network => "nouveau réseau".into(),
                     Type::Secret => "nouveau secret".into(),
                     Type::Registry => "connexion à un registre".into(),
+                    Type::Timer => "nouveau timer".into(),
                 });
                 let block = frame_box(&title, CPU_BOX);
                 let inner = block.inner(body);
@@ -677,7 +718,8 @@ impl App {
                 draw_form(frame, inner, form);
             }
             Mode::Invalid { file, error, .. } => {
-                let text = format!("Quadlet refuse ce fichier, rien n'a été enregistré :\n\n{error}");
+                let by = if Type::of(file) == Type::Timer { "systemd" } else { "Quadlet" };
+                let text = format!("{by} refuse ce fichier, rien n'a été enregistré :\n\n{error}");
                 let block = frame_box(&format!("{file} invalide"), BAD);
                 frame.render_widget(Paragraph::new(text).wrap(Wrap { trim: false }).block(block), body);
             }
@@ -705,6 +747,7 @@ impl App {
     fn draw_tab(&mut self, frame: &mut Frame, area: Rect) {
         match self.tab {
             Type::Container => self.draw_list(frame, area),
+            Type::Timer => self.draw_timers(frame, area),
             _ => self.draw_resources(frame, area),
         }
     }
@@ -728,6 +771,16 @@ impl App {
         };
         let row = |label: &str, value: &str| Line::from(vec![format!("{label:<8}").fg(DIM), value.to_string().into()]);
         let used = if r.used_by.is_empty() { "personne".into() } else { r.used_by.join(", ") };
+        if r.ty == Type::Timer {
+            let lines = vec![
+                row("Lance", &used),
+                row("Horaire", &r.note),
+                row("Suivant", &r.info),
+                row("Dernier", &r.driver),
+            ];
+            let text = Paragraph::new(lines).wrap(Wrap { trim: false });
+            return frame.render_widget(text.block(frame_box(&r.name, DETAIL_BOX)), area);
+        }
         if r.ty == Type::Registry {
             let kept = if r.driver == registries::DURABLE { "conservée au redémarrage" } else { "perdue au redémarrage" };
             let lines = vec![row("Compte", &r.info), row("Session", kept), row("Utilisé", &used)];
@@ -748,6 +801,41 @@ impl App {
         ];
         let text = Paragraph::new(lines).wrap(Wrap { trim: false });
         frame.render_widget(text.block(frame_box(&r.name, DETAIL_BOX)), area);
+    }
+
+    fn draw_timers(&mut self, frame: &mut Frame, area: Rect) {
+        let rows = self.resources.iter().map(|r| {
+            let (state, state_color) = match r.exists {
+                _ if r.info == timers::INVALID => ("invalide", BAD),
+                true => ("actif", OK),
+                false => ("suspendu", DIM),
+            };
+            let last_color = match r.driver.as_str() {
+                d if d.contains("échec") => BAD,
+                d if d.contains("réussi") => OK,
+                "en cours" => WARN,
+                _ => DIM,
+            };
+            Row::new(vec![
+                Cell::from(r.name.as_str().fg(TITLE).bold()),
+                Cell::from(state.fg(state_color)),
+                Cell::from(r.info.as_str().fg(INFO)),
+                Cell::from(r.driver.as_str().fg(last_color)),
+                Cell::from(r.used_by.join("").fg(MEM_TEXT)),
+            ])
+        });
+        let widths = [
+            Constraint::Fill(1),
+            Constraint::Length(8),
+            Constraint::Length(13),
+            Constraint::Length(23),
+            Constraint::Fill(1),
+        ];
+        let table = Table::new(rows, widths)
+            .header(Row::new(["NOM", "ÉTAT", "PROCHAINE", "DERNIÈRE", "CONTENEUR"]).style(Style::new().fg(LIST_BOX).bold()))
+            .row_highlight_style(SELECTED)
+            .block(self.list_block());
+        frame.render_stateful_widget(table, area, &mut self.resource_table);
     }
 
     fn draw_resources(&mut self, frame: &mut Frame, area: Rect) {
@@ -936,8 +1024,9 @@ fn outside<T>(terminal: &mut DefaultTerminal, work: impl FnOnce() -> T) -> T {
     result
 }
 
-fn saved_hint(ty: Type, new: bool) -> &'static str {
+fn saved_hint(file: &str, ty: Type, new: bool) -> String {
     match (ty, new) {
+        (Type::Timer, _) => return timers::summary(file),
         (Type::Container, true) => "F5 pour lancer",
         (Type::Container, false) => "F7 pour appliquer",
         (Type::Secret, true) => "F3 sur « Secret » dans un conteneur pour l'utiliser",
@@ -945,6 +1034,7 @@ fn saved_hint(ty: Type, new: bool) -> &'static str {
         (_, true) => "sera créé au lancement d'un conteneur qui l'utilise",
         (_, false) => "s'il existe déjà chez Podman, il n'est pas modifié",
     }
+    .into()
 }
 
 /// Fenêtre de confirmation centrée.

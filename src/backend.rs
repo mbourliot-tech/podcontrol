@@ -1,6 +1,7 @@
 //! Accès à Podman et systemd, uniquement avec les droits du compte courant.
 
 use crate::quadlet::Unit;
+use crate::timers;
 use std::path::PathBuf;
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -18,6 +19,8 @@ pub enum Type {
     Secret,
     /// Identifiants de registre, dans un fichier auth.json.
     Registry,
+    /// Timer systemd, hors du dossier Quadlet.
+    Timer,
 }
 
 impl Type {
@@ -28,6 +31,7 @@ impl Type {
             Type::Network => "network",
             Type::Secret => "secret",
             Type::Registry => "registry",
+            Type::Timer => "timer",
         }
     }
 
@@ -35,6 +39,7 @@ impl Type {
         match file.rsplit('.').next() {
             Some("volume") => Type::Volume,
             Some("network") => Type::Network,
+            Some("timer") => Type::Timer,
             _ => Type::Container,
         }
     }
@@ -69,7 +74,7 @@ pub struct Item {
 }
 
 impl Item {
-    fn new(name: String, kind: Kind) -> Self {
+    pub fn new(name: String, kind: Kind) -> Self {
         Item {
             name,
             kind,
@@ -150,8 +155,17 @@ pub fn units_dir() -> PathBuf {
     config_dir().join("systemd")
 }
 
+fn unit_path(file: &str) -> PathBuf {
+    if Type::of(file) == Type::Timer { timers::dir().join(file) } else { units_dir().join(file) }
+}
+
+/// Service systemd d'un fichier .container.
+pub fn service_name(name: &str, unit: &Unit) -> String {
+    format!("{}.service", unit.get("Container", "ServiceName").pop().unwrap_or(name.into()))
+}
+
 pub fn read_unit(file: &str) -> Result<String, String> {
-    fs::read_to_string(units_dir().join(file)).map_err(|e| format!("{file} : {e}"))
+    fs::read_to_string(unit_path(file)).map_err(|e| format!("{file} : {e}"))
 }
 
 /// Nom et contenu de tous les fichiers Quadlet du compte.
@@ -163,7 +177,7 @@ pub fn read_units() -> Vec<(String, String)> {
 }
 
 pub fn remove_unit(file: &str) -> Result<(), String> {
-    fs::remove_file(units_dir().join(file)).map_err(|e| format!("{file} : {e}"))
+    fs::remove_file(unit_path(file)).map_err(|e| format!("{file} : {e}"))
 }
 
 pub fn reload() -> Result<(), String> {
@@ -175,10 +189,9 @@ pub fn list() -> Result<Vec<Item>, String> {
     for (file, text) in read_units() {
         let Some(name) = file.strip_suffix(".container") else { continue };
         let unit = Unit::parse(&text);
-        let last = |key| unit.get("Container", key).pop();
         items.push(Item {
-            service: format!("{}.service", last("ServiceName").unwrap_or(name.into())),
-            image: last("Image").unwrap_or_default(),
+            service: service_name(name, &unit),
+            image: unit.get("Container", "Image").pop().unwrap_or_default(),
             ..Item::new(name.into(), Kind::Quadlet)
         });
     }
@@ -275,11 +288,12 @@ pub fn check_name(name: &str) -> Result<(), String> {
 pub fn check_new_name(name: &str, ty: Type) -> Result<String, String> {
     check_name(name)?;
     let file = format!("{name}.{}", ty.ext());
-    if units_dir().join(&file).exists() {
+    if unit_path(&file).exists() {
         return Err(format!("{file} existe déjà"));
     }
     let service = match ty {
         Type::Container => format!("{name}.service"),
+        Type::Timer => file.clone(),
         _ => format!("{name}-{}.service", ty.ext()),
     };
     let load = run("systemctl", &["--user", "show", "-p", "LoadState", "--value", "--", &service])?;
@@ -318,6 +332,9 @@ fn validate(file: &str, content: &str) -> Result<(), String> {
 }
 
 pub fn save(file: &str, content: &str) -> Result<(), String> {
+    if Type::of(file) == Type::Timer {
+        return timers::save(file, content);
+    }
     fs::create_dir_all(units_dir()).map_err(|e| e.to_string())?;
     validate(file, content)?;
     fs::write(units_dir().join(file), content).map_err(|e| e.to_string())?;

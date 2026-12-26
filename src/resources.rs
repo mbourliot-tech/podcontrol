@@ -2,7 +2,7 @@
 
 use crate::backend::{Type, read_units, reload, remove_unit, run};
 use crate::quadlet::Unit;
-use crate::registries;
+use crate::{registries, timers};
 
 #[derive(Clone)]
 pub struct Resource {
@@ -18,6 +18,8 @@ pub struct Resource {
     /// Dossier du volume, sous-réseau, ou date de modification du secret.
     pub info: String,
     pub used_by: Vec<String>,
+    /// Horaires d'un timer.
+    pub note: String,
 }
 
 impl Resource {
@@ -89,6 +91,9 @@ pub fn list(ty: Type) -> Result<Vec<Resource>, String> {
     if ty == Type::Registry {
         return Ok(registries::list());
     }
+    if ty == Type::Timer {
+        return timers::list();
+    }
     let (command, format, section, name_key) = match ty {
         Type::Network => ("network", "{{.Name}}\t{{.Driver}}\t{{range .Subnets}}{{.Subnet}} {{end}}", "Network", "NetworkName"),
         Type::Secret => ("secret", "{{.Name}}\t{{.Driver}}\t{{.UpdatedAt}}", "", ""),
@@ -110,6 +115,7 @@ pub fn list(ty: Type) -> Result<Vec<Resource>, String> {
                 driver: String::new(),
                 info: String::new(),
                 used_by: Vec::new(),
+                note: String::new(),
             })
         })
         .collect();
@@ -128,6 +134,7 @@ pub fn list(ty: Type) -> Result<Vec<Resource>, String> {
                 driver: String::new(),
                 info: String::new(),
                 used_by: Vec::new(),
+                note: String::new(),
             });
             list.len() - 1
         });
@@ -164,8 +171,13 @@ pub fn list(ty: Type) -> Result<Vec<Resource>, String> {
     Ok(list)
 }
 
-/// Valeurs proposées dans le formulaire d'un conteneur.
+/// Valeurs proposées par F3 dans un formulaire.
 pub fn choices(ty: Type) -> Result<Vec<String>, String> {
+    match ty {
+        Type::Container => return Ok(timers::services()),
+        Type::Timer => return Ok(timers::SCHEDULES.map(String::from).to_vec()),
+        _ => {}
+    }
     let mut names: Vec<String> = list(ty)?.into_iter().map(|r| r.file.unwrap_or(r.real)).collect();
     if ty == Type::Network {
         names.extend(["pasta", "host", "none"].map(String::from));
@@ -178,6 +190,9 @@ pub fn choices(ty: Type) -> Result<Vec<String>, String> {
 pub fn delete(target: &Resource, erase_data: bool) -> Result<String, String> {
     if target.ty == Type::Registry {
         return registries::logout(target);
+    }
+    if target.ty == Type::Timer {
+        return timers::delete(target);
     }
     // État relu maintenant : arrêter le service d'un élément utilisé arrêterait ses conteneurs.
     let r = list(target.ty)?

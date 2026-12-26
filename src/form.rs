@@ -65,6 +65,15 @@ const REGISTRY: &[Field] = &[
     field("", "", "Mot de passe / jeton", false, ""),
 ];
 
+const TIMER: &[Field] = &[
+    field("", "", "Nom", false, ""),
+    field("Unit", "Description", "Description", false, ""),
+    field("Timer", "Unit", "Conteneur", false, ""),
+    field("Timer", "OnCalendar", "Horaire", true, ""),
+    field("Timer", "OnBootSec", "Délai après le boot", false, ""),
+    field("Timer", "Persistent", "Rattraper si éteint", false, "true"),
+];
+
 fn fields(ty: Type) -> &'static [Field] {
     match ty {
         Type::Container => CONTAINER,
@@ -72,6 +81,7 @@ fn fields(ty: Type) -> &'static [Field] {
         Type::Network => NETWORK,
         Type::Secret => SECRET,
         Type::Registry => REGISTRY,
+        Type::Timer => TIMER,
     }
 }
 
@@ -109,6 +119,7 @@ impl Form {
             Type::Volume => "[Unit]\n\n[Volume]\n",
             Type::Network => "[Unit]\n\n[Network]\n",
             Type::Secret | Type::Registry => "",
+            Type::Timer => "[Unit]\n\n[Timer]\n\n[Install]\nWantedBy=timers.target\n",
         };
         let fields = fields(ty);
         let rows = fields.iter().enumerate().map(|(field, f)| Row { field, text: f.default.into() }).collect();
@@ -206,6 +217,14 @@ impl Form {
         for (i, f) in self.fields.iter().enumerate().skip(1) {
             unit.set(f.section, f.key, &value(i));
         }
+        if self.ty == Type::Timer {
+            let Some(service) = value(2).pop() else {
+                return Err("Choisissez un conteneur avec F3".into());
+            };
+            if !service.contains('.') {
+                unit.set("Timer", "Unit", &[format!("{service}.service")]);
+            }
+        }
         backend::save(&file, &unit.text())?;
         Ok(file)
     }
@@ -221,6 +240,8 @@ impl Form {
             (Type::Container, "Volume") => Some(Type::Volume),
             (Type::Container, "Network") => Some(Type::Network),
             (Type::Container, "Secret") => Some(Type::Secret),
+            (Type::Timer, "Unit") => Some(Type::Container),
+            (Type::Timer, "OnCalendar") => Some(Type::Timer),
             _ => None,
         }
     }
@@ -241,6 +262,7 @@ impl Form {
                             Some((_, options)) => format!("{choice},{options}"),
                             None => format!("{choice},type=env,target={}", env_name(choice)),
                         },
+                        "OnCalendar" => choice.split("  —").next().unwrap_or(choice).into(),
                         _ => choice.clone(),
                     };
                 }
